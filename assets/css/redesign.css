@@ -492,3 +492,96 @@ kbd {
   .reader-header h2 { font-size: 0.8rem; }
   .reader-chapter { font-size: 0.72rem; }
 }
+
+/* ---------- On this device (local EPUBs) ---------- */
+.device-shelf {
+  max-width: 1400px;
+  margin: 40px auto 0;
+  padding-top: 26px;
+  border-top: 1px solid rgba(232, 201, 122, 0.16);
+}
+.device-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.device-head .shelf-title { margin: 0 0 4px; }
+.device-note { font-size: 0.82rem; color: #cbb693; font-style: italic; }
+.add-epub-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(232, 201, 122, 0.45);
+  background: rgba(232, 201, 122, 0.08);
+  color: #f3dfb0;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s, transform 0.12s;
+}
+.add-epub-btn:hover { background: rgba(232, 201, 122, 0.16); border-color: var(--gold-bright); }
+.add-epub-btn:active { transform: scale(0.97); }
+.add-epub-btn:focus-within { outline: 2px solid var(--gold-bright); outline-offset: 2px; }
+/* Visually hidden but still keyboard-focusable via the label. */
+.add-epub-btn input {
+  position: absolute;
+  width: 1px; height: 1px;
+  opacity: 0;
+  overflow: hidden;
+}
+.device-empty {
+  padding: 22px 18px;
+  border: 1px dashed rgba(232, 201, 122, 0.3);
+  border-radius: 14px;
+  color: #d9c6a3;
+  font-size: 0.9rem;
+  text-align: center;
+}
+
+.local-remove {
+  position: absolute;
+  top: 8px; right: 8px;
+  z-index: 3;
+}
+.local-remove-btn {
+  width: 30px; height: 30px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 236, 200, 0.3);
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff4dc;
+  font-size: 0.8rem;
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.15s, background 0.15s;
+}
+.book-card:hover .local-remove-btn,
+.local-remove-btn:focus-visible { opacity: 1; }
+.local-remove-btn:hover { background: rgba(120, 20, 20, 0.85); }
+.local-remove.is-confirming {
+  left: 8px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(20, 10, 6, 0.94);
+  border: 1px solid rgba(232, 201, 122, 0.35);
+  text-shadow: none;
+}
+.local-remove.is-confirming p { font-size: 0.8rem; color: #fff3dc; margin-bottom: 8px; }
+.local-remove.is-confirming div { display: flex; gap: 6px; }
+.local-remove.is-confirming button {
+  flex: 1;
+  min-height: 34px;
+  border-radius: 8px;
+  border: 1px solid rgba(232, 201, 122, 0.35);
+  background: rgba(255, 236, 200, 0.06);
+  color: #fff3dc;
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+.local-remove.is-confirming .lr-yes { background: #8f2a1f; border-color: #c25b4b; }

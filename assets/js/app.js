@@ -234,6 +234,9 @@ const progressPct = $('progress-pct');
 const readProgressBar = $('read-progress-bar');
 const toastEl = $('toast');
 const continueEl = $('continue-reading');
+const deviceGrid = $('device-grid');
+const deviceEmpty = $('device-empty');
+const epubInput = $('epub-input');
 
 // ------------------------------------------------------------
 // Reading preferences + saved position (localStorage, per device)
@@ -459,7 +462,7 @@ function renderContinue() {
   if (!continueEl) return;
   const all = loadJson(POS_KEY, {});
   let best = null;
-  for (const book of library.books) {
+  for (const book of allBooks()) {
     const pos = all[book.id];
     if (pos && pos.page > 0 && (!best || (pos.at || 0) > (best.pos.at || 0))) best = { book, pos };
   }
@@ -517,44 +520,125 @@ function addTilt(card) {
   });
 }
 
+function bookCard(book) {
+  const card = document.createElement('div');
+  card.className = 'book-card' + (book.local ? ' is-local' : '');
+  card.style.background = book.cover;
+  card.tabIndex = 0;
+  card.setAttribute('role', 'button');
+  card.setAttribute('aria-label', `Open ${book.title}`);
+  const pct = bookProgress(book);
+  const status =
+    pct >= 100 ? '<span class="book-status is-done">✓ Finished</span>'
+    : pct > 0 ? `<span class="book-status">${pct}% read</span>`
+    : '<span class="book-status is-new">New</span>';
+
+  card.innerHTML = `
+    <div class="book-cover-content">
+      <h3>${escapeHtml(book.title)}</h3>
+      ${book.subtitle ? `<p class="book-subtitle">${escapeHtml(book.subtitle)}</p>` : ''}
+    </div>
+    <div class="book-foot">
+      <p class="book-author">${escapeHtml(book.author || '')}</p>
+      <p class="book-meta"><span>⏱ ${formatDuration(readingMinutes(book))}</span>${status}</p>
+    </div>
+    ${pct > 0 ? `<div class="book-progress"><span style="width:${pct}%"></span></div>` : ''}
+    <span class="book-shine" aria-hidden="true"></span>
+  `;
+  const open = () => openBook(book);
+  card.addEventListener('click', open);
+  card.addEventListener('keydown', (e) => {
+    if (e.target !== card) return;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
+  });
+  if (book.local) addRemoveControl(card, book);
+  addTilt(card);
+  return card;
+}
+
 function renderLibrary() {
+  if (!localLoaded) loadLocalBooks();
   renderContinue();
   bookGrid.innerHTML = '';
-  for (const book of library.books) {
-    const card = document.createElement('div');
-    card.className = 'book-card';
-    card.style.background = book.cover;
-    card.tabIndex = 0;
-    card.setAttribute('role', 'button');
-    card.setAttribute('aria-label', `Open ${book.title}`);
-    const pct = bookProgress(book);
-    const status =
-      pct >= 100 ? '<span class="book-status is-done">✓ Finished</span>'
-      : pct > 0 ? `<span class="book-status">${pct}% read</span>`
-      : '<span class="book-status is-new">New</span>';
-
-    card.innerHTML = `
-      <div class="book-cover-content">
-        <h3>${escapeHtml(book.title)}</h3>
-        ${book.subtitle ? `<p class="book-subtitle">${escapeHtml(book.subtitle)}</p>` : ''}
-      </div>
-      <div class="book-foot">
-        <p class="book-author">${escapeHtml(book.author || '')}</p>
-        <p class="book-meta"><span>⏱ ${formatDuration(readingMinutes(book))}</span>${status}</p>
-      </div>
-      ${pct > 0 ? `<div class="book-progress"><span style="width:${pct}%"></span></div>` : ''}
-      <span class="book-shine" aria-hidden="true"></span>
-    `;
-    const open = () => openBook(book);
-    card.addEventListener('click', open);
-    card.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
-    addTilt(card);
-    bookGrid.appendChild(card);
+  for (const book of library.books) bookGrid.appendChild(bookCard(book));
+  if (deviceGrid) {
+    deviceGrid.innerHTML = '';
+    for (const book of localBooks) deviceGrid.appendChild(bookCard(book));
+    if (deviceEmpty) deviceEmpty.hidden = localBooks.length > 0;
   }
+  const n = library.books.length;
   libraryCount.textContent =
-    library.books.length === 1
-      ? '1 volume in the library'
-      : `${library.books.length} volumes in the library`;
+    (n === 1 ? '1 volume in the library' : `${n} volumes in the library`) +
+    (localBooks.length ? ` · ${localBooks.length} on this device` : '');
+}
+
+// ------------------------------------------------------------
+// On-device EPUBs (assets/js/epub.js). Stored in this browser only — never
+// uploaded, never part of the encrypted library or either repo.
+// ------------------------------------------------------------
+let localBooks = [];
+let localLoaded = false;
+const allBooks = () => (library ? library.books.concat(localBooks) : localBooks.slice());
+
+async function loadLocalBooks() {
+  localLoaded = true;
+  if (!window.LocalBooks) return;
+  localBooks = await window.LocalBooks.list();
+  if (library && !libraryScreen.hidden) renderLibrary();
+}
+
+// Two-step remove inside the card — no blocking browser dialog.
+function addRemoveControl(card, book) {
+  const box = document.createElement('div');
+  box.className = 'local-remove';
+  box.innerHTML = '<button type="button" class="local-remove-btn" aria-label="Remove from this device" title="Remove from this device">✕</button>';
+  card.appendChild(box);
+  box.addEventListener('click', (e) => e.stopPropagation());
+  box.addEventListener('keydown', (e) => e.stopPropagation());
+  box.querySelector('.local-remove-btn').addEventListener('click', () => {
+    box.classList.add('is-confirming');
+    box.innerHTML = `
+      <p>Remove from this device?</p>
+      <div><button type="button" class="lr-yes">Remove</button><button type="button" class="lr-no">Keep</button></div>`;
+    box.querySelector('.lr-no').addEventListener('click', () => renderLibrary());
+    box.querySelector('.lr-yes').addEventListener('click', async () => {
+      try {
+        await window.LocalBooks.remove(book.id);
+      } catch {
+        showToast('Could not remove the book. Try again.');
+        return;
+      }
+      localBooks = localBooks.filter((b) => b.id !== book.id);
+      const pos = loadJson(POS_KEY, {}); delete pos[book.id]; saveJson(POS_KEY, pos);
+      const marks = loadJson(MARKS_KEY, {}); delete marks[book.id]; saveJson(MARKS_KEY, marks);
+      sectionCache.delete(book.id);
+      renderLibrary();
+      showToast(`Removed “${book.title}” from this device`);
+    });
+    box.querySelector('.lr-no').focus();
+  });
+}
+
+if (epubInput) {
+  epubInput.addEventListener('change', async () => {
+    const file = epubInput.files && epubInput.files[0];
+    epubInput.value = '';
+    if (!file || !window.LocalBooks) return;
+    showLoading('Opening EPUB…');
+    try {
+      const book = await window.LocalBooks.parseEpub(file);
+      await window.LocalBooks.save(book);
+      localBooks = localBooks.filter((b) => b.id !== book.id).concat(book);
+      sectionCache.delete(book.id);
+      renderLibrary();
+      showToast(`Added “${book.title}” to this device`);
+    } catch (err) {
+      console.error(err);
+      showToast(err && err.message ? err.message : 'Could not open that EPUB.');
+    } finally {
+      hideLoading();
+    }
+  });
 }
 
 function escapeHtml(s) {
@@ -1098,7 +1182,7 @@ function renderSearch() {
   const needle = q.toLowerCase();
   let total = 0;
 
-  for (const book of library.books) {
+  for (const book of allBooks()) {
     const hits = [];
     for (const sec of sectionsFor(book)) {
       const hay = (sec.title + ' ' + sec.text).toLowerCase();

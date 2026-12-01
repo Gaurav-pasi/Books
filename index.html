@@ -47,6 +47,21 @@
       <section id="continue-reading" class="continue-card" hidden aria-label="Continue reading"></section>
       <h2 class="shelf-title" id="shelf-title">Your shelf</h2>
       <div id="book-grid" class="book-grid" aria-labelledby="shelf-title"></div>
+
+      <section class="device-shelf" aria-labelledby="device-title">
+        <div class="device-head">
+          <div>
+            <h2 class="shelf-title" id="device-title">On this device</h2>
+            <p class="device-note">EPUBs you open here stay in this browser only. They are never uploaded.</p>
+          </div>
+          <label class="add-epub-btn">
+            <span aria-hidden="true">＋</span> Open EPUB
+            <input type="file" id="epub-input" accept=".epub,application/epub+zip" />
+          </label>
+        </div>
+        <p id="device-empty" class="device-empty">No EPUBs on this device yet. Open one to read it with the same pages, themes, bookmarks and notes.</p>
+        <div id="device-grid" class="book-grid" aria-labelledby="device-title"></div>
+      </section>
     </div>
     <footer class="library-footer">
       <span id="library-count"></span>
@@ -146,8 +161,10 @@
       <span id="progress-pct" class="progress-pct"></span>
     </div>
     <div class="read-progress" aria-hidden="true"><span id="read-progress-bar"></span></div>
-    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   </section>
+
+  <!-- Toast: shared by library and reader -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <!-- Loading overlay -->
   <div id="loading-overlay" class="loading-overlay" hidden>
@@ -158,6 +175,7 @@
   <!-- Page-flip library (StPageFlip) — self-hosted, see assets/vendor/ -->
   <script src="assets/vendor/page-flip.browser.js" defer></script>
   <script src="assets/js/paginate.js" defer></script>
+  <script src="assets/js/epub.js" defer></script>
   <script src="assets/js/app.js" defer></script>
 </body>
 </html>
