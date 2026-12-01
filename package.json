@@ -9,7 +9,9 @@
     "encrypt": "node scripts/encrypt.mjs",
     "serve": "npx --yes http-server -p 8080 -c-1",
     "test": "node scripts/test-paginate.mjs && node scripts/test-app-smoke.mjs && node scripts/test-epub.mjs",
-    "audit": "node scripts/audit-book.mjs"
+    "audit": "node scripts/audit-book.mjs",
+    "add": "node scripts/add-books.mjs",
+    "sync": "node scripts/add-books.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

@@ -6,17 +6,20 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { marked } from 'marked';
 import 'dotenv/config';
+import { parseEpubFile, countWords } from './lib-epub.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const ROOT = path.join(__dirname, '..');
 const SOURCE_DIR = path.join(ROOT, 'source');
+const EPUB_DIR = path.join(SOURCE_DIR, 'epub');           // full books (private, gitignored)
 const DATA_DIR = path.join(ROOT, 'data');
+const BOOKS_DIR = path.join(DATA_DIR, 'books');            // one encrypted file per full book
 
 const PASSWORD = process.env.LIBRARY_PASSWORD;
 if (!PASSWORD) {
@@ -134,10 +137,85 @@ async function main() {
     process.exit(1);
   }
 
-  // Encrypt the entire library as a single payload
-  const library = JSON.stringify({ books });
-  const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
+  // Keep the salt across rebuilds. A new salt changes the derived key, which
+  // logs every device out; reusing it means adding a book never forces you to
+  // retype the password on your phone. (The salt is public by design, and
+  // every payload still gets a fresh random IV.) REKEY=1 forces a new salt,
+  // e.g. after changing the password.
+  const outPath = path.join(DATA_DIR, 'library.json');
+  let salt = null;
+  if (process.env.REKEY !== '1' && fs.existsSync(outPath)) {
+    try {
+      const prev = JSON.parse(fs.readFileSync(outPath, 'utf-8'));
+      const prevSalt = Buffer.from(prev.salt, 'base64');
+      const prevKey = await deriveKey(PASSWORD, prevSalt);
+      await subtle.decrypt(
+        { name: 'AES-GCM', iv: Buffer.from(prev.library.iv, 'base64') },
+        prevKey,
+        Buffer.from(prev.library.data, 'base64')
+      ); // proves the password still matches this salt
+      salt = new Uint8Array(prevSalt);
+      console.log('🔑 Reusing existing salt — unlocked devices stay unlocked.');
+    } catch {
+      console.log('🔑 Existing library uses a different password — generating a new salt.');
+    }
+  }
+  if (!salt) salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const key = await deriveKey(PASSWORD, salt);
+
+  // ---- Full books from source/epub/*.epub -------------------------------
+  // Each is encrypted into its own file, downloaded only when opened. File
+  // names are an HMAC of the content under the password, so the public repo
+  // shows no titles, and an unchanged book keeps its file (no re-download).
+  // A new salt means a new key, so every book file must be re-encrypted.
+  const epubMetaPath = path.join(SOURCE_DIR, 'epub-meta.json');
+  const epubMeta = fs.existsSync(epubMetaPath) ? JSON.parse(fs.readFileSync(epubMetaPath, 'utf-8')) : {};
+  if (!fs.existsSync(BOOKS_DIR)) fs.mkdirSync(BOOKS_DIR, { recursive: true });
+  const saltTag = Buffer.from(salt).toString('base64');
+  const liveFiles = new Set();
+  const epubs = fs.existsSync(EPUB_DIR)
+    ? fs.readdirSync(EPUB_DIR).filter((f) => f.toLowerCase().endsWith('.epub')).sort()
+    : [];
+  if (epubs.length) console.log(`\n📚 Full books (${epubs.length}):`);
+  for (const f of epubs) {
+    let parsed;
+    try {
+      parsed = await parseEpubFile(path.join(EPUB_DIR, f));
+    } catch (err) {
+      console.warn(`  ⚠ Skipping ${f}: ${err.message}`);
+      continue;
+    }
+    const over = epubMeta[f] || {};
+    const name = createHmac('sha256', `${PASSWORD}|${saltTag}|book-file`).update(parsed.html).digest('hex').slice(0, 32);
+    const rel = `data/books/${name}.json`;
+    const abs = path.join(ROOT, rel);
+    if (!fs.existsSync(abs)) {
+      const enc = await encryptString(JSON.stringify({ html: parsed.html }), key);
+      fs.writeFileSync(abs, JSON.stringify(enc));
+    }
+    liveFiles.add(`${name}.json`);
+    const title = over.title || parsed.title;
+    const slug = title.toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60);
+    const words = countWords(parsed.html);
+    books.push({
+      id: `full-${slug}`,
+      kind: 'full',
+      title,
+      subtitle: over.subtitle || '',
+      author: over.author || parsed.author,
+      cover: over.cover || parsed.cover,
+      src: rel,
+      words,
+    });
+    console.log(`  ✓ ${title} — ${words.toLocaleString()} words → ${rel}`);
+  }
+  // Drop encrypted files for books that were removed or changed.
+  for (const f of fs.readdirSync(BOOKS_DIR)) {
+    if (f.endsWith('.json') && !liveFiles.has(f)) fs.unlinkSync(path.join(BOOKS_DIR, f));
+  }
+
+  // Encrypt the library index (notes books inline + full-book pointers)
+  const library = JSON.stringify({ books });
   const encrypted = await encryptString(library, key);
 
   const output = {
@@ -152,7 +230,6 @@ async function main() {
     library: encrypted,
   };
 
-  const outPath = path.join(DATA_DIR, 'library.json');
   const payload = JSON.stringify(output);
   fs.writeFileSync(outPath, payload);
 

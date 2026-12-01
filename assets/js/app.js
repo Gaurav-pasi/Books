@@ -147,6 +147,7 @@ async function unlockWithPassword(password) {
     meta.hash || 'SHA-256'
   );
   const lib = await decryptWithKey(key, meta);
+  libraryKey = key;
   // Store the salt too: a rebuild generates a fresh salt, which invalidates
   // any previously derived key.
   await idbSet(IDB_KEY_ID, { key, salt: meta.salt });
@@ -162,13 +163,18 @@ async function unlockWithStoredKey() {
     await idbDelete(IDB_KEY_ID); // library was rebuilt — key no longer applies
     return null;
   }
-  return await decryptWithKey(stored.key, meta);
+  const lib = await decryptWithKey(stored.key, meta);
+  libraryKey = stored.key;
+  return lib;
 }
 
 // ------------------------------------------------------------
 // State
 // ------------------------------------------------------------
 let library = null;
+// The non-extractable AES key, kept in memory after unlock so full books
+// (separate encrypted files) can be decrypted when opened.
+let libraryKey = null;
 let pageFlip = null;
 let currentBook = null;
 // Maps heading id (e.g. "1-the-bedrock--why-most-men-drift") → flipbook page index.
@@ -235,6 +241,8 @@ const readProgressBar = $('read-progress-bar');
 const toastEl = $('toast');
 const continueEl = $('continue-reading');
 const deviceGrid = $('device-grid');
+const fullGrid = $('full-grid');
+const fullShelf = $('full-shelf');
 const deviceEmpty = $('device-empty');
 const epubInput = $('epub-input');
 
@@ -431,7 +439,7 @@ function bookProgress(book) {
 // English prose). Cached on the book — it never changes within a build.
 function readingMinutes(book) {
   if (book._minutes == null) {
-    const words = (book.html || '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
+    const words = book.words || (book.html || '').replace(/<[^>]+>/g, ' ').split(/\s+/).filter(Boolean).length;
     book._minutes = Math.max(1, Math.round(words / 200));
   }
   return book._minutes;
@@ -560,15 +568,22 @@ function renderLibrary() {
   if (!localLoaded) loadLocalBooks();
   renderContinue();
   bookGrid.innerHTML = '';
-  for (const book of library.books) bookGrid.appendChild(bookCard(book));
+  const fullBooks = library.books.filter((b) => b.kind === 'full');
+  for (const book of library.books) if (book.kind !== 'full') bookGrid.appendChild(bookCard(book));
+  if (fullGrid) {
+    fullGrid.innerHTML = '';
+    for (const book of fullBooks) fullGrid.appendChild(bookCard(book));
+    fullShelf.hidden = fullBooks.length === 0;
+  }
   if (deviceGrid) {
     deviceGrid.innerHTML = '';
     for (const book of localBooks) deviceGrid.appendChild(bookCard(book));
     if (deviceEmpty) deviceEmpty.hidden = localBooks.length > 0;
   }
-  const n = library.books.length;
+  const n = library.books.length - fullBooks.length;
   libraryCount.textContent =
     (n === 1 ? '1 volume in the library' : `${n} volumes in the library`) +
+    (fullBooks.length ? ` · ${fullBooks.length} full book${fullBooks.length === 1 ? '' : 's'}` : '') +
     (localBooks.length ? ` · ${localBooks.length} on this device` : '');
 }
 
@@ -653,7 +668,38 @@ function escapeHtml(s) {
 // ------------------------------------------------------------
 // Reader
 // ------------------------------------------------------------
+// Full books live in their own encrypted file (data/books/<hmac>.json) and are
+// fetched + decrypted with the library key only when first opened. The service
+// worker keeps the ciphertext, so a book opened once also reads offline.
+async function ensureBookHtml(book) {
+  if (book.html || !book.src) return true;
+  if (!libraryKey) return false;
+  showLoading('Opening book…');
+  try {
+    const res = await fetch(book.src);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const enc = await res.json();
+    const plain = await subtle.decrypt(
+      { name: 'AES-GCM', iv: b64ToBuf(enc.iv) },
+      libraryKey,
+      b64ToBuf(enc.data)
+    );
+    book.html = JSON.parse(new TextDecoder().decode(plain)).html;
+    sectionCache.delete(book.id);
+    return true;
+  } catch (err) {
+    console.error(err);
+    showToast(navigator.onLine === false
+      ? 'Connect to the internet once to download this book.'
+      : 'Could not open this book. Try again.');
+    return false;
+  } finally {
+    hideLoading();
+  }
+}
+
 async function openBook(book) {
+  if (!(await ensureBookHtml(book))) return;
   currentBook = book;
   readerTitle.textContent = book.title;
   showScreen('reader');
@@ -1372,6 +1418,7 @@ fullscreenBtn.addEventListener('click', () => setImmersive(!immersive));
 logoutBtn.addEventListener('click', async () => {
   await idbDelete(IDB_KEY_ID);
   library = null;
+  libraryKey = null;
   if (pageFlip) {
     try { pageFlip.destroy(); } catch {}
     pageFlip = null;

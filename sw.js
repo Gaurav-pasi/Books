@@ -14,7 +14,7 @@
  * and is never touched here.
  */
 
-const SHELL_CACHE = 'library-shell-v6';
+const SHELL_CACHE = 'library-shell-v7';
 const DATA_CACHE = 'library-data-v1';
 
 const SHELL_ASSETS = [
@@ -76,6 +76,21 @@ self.addEventListener('fetch', (event) => {
           return res;
         })
         .catch(() => caches.match(request))
+    );
+    return;
+  }
+
+  // Full books: one encrypted file each, named by a content hash, so a name
+  // never changes meaning — cache-first, kept across app updates.
+  if (url.pathname.includes('/data/books/')) {
+    event.respondWith(
+      caches.open(DATA_CACHE).then(async (cache) => {
+        const hit = await cache.match(request);
+        if (hit) return hit;
+        const res = await fetch(request);
+        if (res.ok) cache.put(request, res.clone());
+        return res;
+      })
     );
     return;
   }

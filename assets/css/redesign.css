@@ -493,6 +493,16 @@ kbd {
   .reader-chapter { font-size: 0.72rem; }
 }
 
+/* ---------- Full books (encrypted, synced) ---------- */
+.full-shelf {
+  max-width: 1400px;
+  margin: 40px auto 0;
+  padding-top: 26px;
+  border-top: 1px solid rgba(232, 201, 122, 0.16);
+}
+.full-shelf .shelf-title { margin-bottom: 4px; }
+.full-shelf .device-note { margin-bottom: 14px; }
+
 /* ---------- On this device (local EPUBs) ---------- */
 .device-shelf {
   max-width: 1400px;
