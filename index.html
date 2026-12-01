@@ -54,14 +54,14 @@
         <div id="full-grid" class="book-grid" aria-labelledby="full-title"></div>
       </section>
 
-      <section class="device-shelf" aria-labelledby="device-title">
+      <section id="device-shelf" class="device-shelf is-empty" aria-labelledby="device-title">
         <div class="device-head">
           <div>
             <h2 class="shelf-title" id="device-title">On this device</h2>
             <p class="device-note">EPUBs you open here stay in this browser only. They are never uploaded.</p>
           </div>
-          <label class="add-epub-btn">
-            <span aria-hidden="true">＋</span> Open EPUB
+          <label class="add-epub-btn" title="Read an EPUB in this browser only. It is never uploaded.">
+            <span aria-hidden="true">＋</span> Open EPUB<span class="add-epub-extra">&nbsp;on this device only</span>
             <input type="file" id="epub-input" accept=".epub,application/epub+zip" />
           </label>
         </div>

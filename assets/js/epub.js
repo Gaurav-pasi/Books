@@ -36,29 +36,51 @@
     if (eocd < 0) throw new Error('Not a valid EPUB (zip directory missing).');
     const count = u16(view, eocd + 10);
     let p = u32(view, eocd + 16);
+    if (count === 0xffff || p === 0xffffffff) {
+      throw new Error('This EPUB uses a very large zip format (ZIP64) that is not supported.');
+    }
     const dec = new TextDecoder();
     const entries = new Map();
-    for (let n = 0; n < count; n++) {
-      if (u32(view, p) !== 0x02014b50) throw new Error('Damaged EPUB (bad zip entry).');
-      const method = u16(view, p + 10);
-      const csize = u32(view, p + 20);
-      const nameLen = u16(view, p + 28);
-      const extraLen = u16(view, p + 30);
-      const commentLen = u16(view, p + 32);
-      const local = u32(view, p + 42);
-      const name = dec.decode(new Uint8Array(buffer, p + 46, nameLen));
-      entries.set(name, { method, csize, local });
-      p += 46 + nameLen + extraLen + commentLen;
+    try {
+      for (let n = 0; n < count; n++) {
+        if (u32(view, p) !== 0x02014b50) throw new Error('bad entry');
+        const flags = u16(view, p + 8);
+        const method = u16(view, p + 10);
+        const csize = u32(view, p + 20);
+        const nameLen = u16(view, p + 28);
+        const extraLen = u16(view, p + 30);
+        const commentLen = u16(view, p + 32);
+        const local = u32(view, p + 42);
+        const name = dec.decode(new Uint8Array(buffer, p + 46, nameLen));
+        entries.set(name, { method, csize, local, encrypted: (flags & 1) === 1 });
+        p += 46 + nameLen + extraLen + commentLen;
+      }
+    } catch {
+      throw new Error('Damaged EPUB (the zip file is incomplete or corrupt).');
     }
     return {
       has: (name) => entries.has(name),
       async text(name) {
         const e = entries.get(name);
         if (!e) return null;
-        const start = e.local + 30 + u16(view, e.local + 26) + u16(view, e.local + 28);
-        const raw = new Uint8Array(buffer, start, e.csize);
-        const bytes = e.method === 0 ? raw : e.method === 8 ? await inflateRaw(raw) : null;
-        if (!bytes) throw new Error(`Unsupported compression in ${name}.`);
+        if (e.encrypted) throw new Error('This EPUB is password-protected.');
+        let raw;
+        try {
+          if (u32(view, e.local) !== 0x04034b50) throw new Error('bad header');
+          const start = e.local + 30 + u16(view, e.local + 26) + u16(view, e.local + 28);
+          if (start + e.csize > buffer.byteLength) throw new Error('truncated');
+          raw = new Uint8Array(buffer, start, e.csize);
+        } catch {
+          throw new Error('Damaged EPUB (the zip file is incomplete or corrupt).');
+        }
+        if (e.method !== 0 && e.method !== 8) throw new Error(`Unsupported compression in ${name}.`);
+        let bytes;
+        try {
+          bytes = e.method === 0 ? raw : await inflateRaw(raw);
+        } catch (err) {
+          if (/DecompressionStream/.test(err && err.message)) throw err;
+          throw new Error(`Damaged EPUB (could not unzip ${name}).`);
+        }
         return new TextDecoder('utf-8').decode(bytes);
       },
     };
@@ -181,6 +203,19 @@
     const zip = await readZip(buffer);
     const container = await zip.text('META-INF/container.xml');
     if (!container) throw new Error('Not an EPUB (META-INF/container.xml missing).');
+
+    // DRM (Adobe, Apple, Kobo…) encrypts the chapter files themselves; they'd
+    // decode to garbage. Font obfuscation is also listed here and is harmless.
+    if (zip.has('META-INF/rights.xml')) {
+      throw new Error('This EPUB is DRM-protected, so it can’t be opened here. Use a DRM-free copy.');
+    }
+    const encXml = zip.has('META-INF/encryption.xml') ? await zip.text('META-INF/encryption.xml') : '';
+    if (encXml) {
+      const uris = [...encXml.matchAll(/CipherReference[^>]*URI\s*=\s*["']([^"']+)["']/g)].map((m) => m[1]);
+      if (uris.some((u) => !/\.(ttf|otf|woff2?|eot)$/i.test(u))) {
+        throw new Error('This EPUB is DRM-protected, so it can’t be opened here. Use a DRM-free copy.');
+      }
+    }
     const rootfile = byLocal(parseXml(container), 'rootfile')[0];
     const opfPath = rootfile && rootfile.getAttribute('full-path');
     const opfText = opfPath && (await zip.text(opfPath));

@@ -24,9 +24,9 @@ function crc32(buf) {
 function zip(files) {
   const locals = [], centrals = [];
   let offset = 0;
-  for (const [name, text] of files) {
+  for (const [name, text, opts = {}] of files) {
     const raw = Buffer.from(text, 'utf8');
-    const stored = name === 'mimetype';
+    const stored = name === 'mimetype' || opts.store;
     const data = stored ? raw : zlib.deflateRawSync(raw);
     const nameBuf = Buffer.from(name);
     const h = Buffer.alloc(30);
@@ -77,13 +77,111 @@ const words = div.textContent.split(/\s+/).filter(Boolean).length;
 console.log(`${book.title} — ${book.author} | ${words} words | ${div.querySelectorAll('h1').length} h1, ${div.querySelectorAll('h2,h3').length} h2/h3 | ${(book.html.length / 1024).toFixed(0)} KB | ${Date.now() - t0} ms`);
 
 if (!arg) {
-  assert.equal(book.title, 'Test Book');
-  assert.ok(!/script|onclick|onerror|iframe|<img|javascript:|style=|<a /i.test(book.html), 'unsafe markup survived: ' + book.html);
-  assert.equal(w.pwned, undefined, 'script executed');
-  assert.match(book.html, /<strong>bold<\/strong>/);
-  assert.equal(div.querySelectorAll('h1').length, 2, 'each spine item should open with an h1');
-  assert.equal(div.querySelector('h1').textContent, 'Opening', 'nav title used for a chapter with no heading');
-  assert.ok(div.querySelector('ol[start="3"]'), 'ol start kept');
-  assert.ok([...div.querySelectorAll('h1,h2,h3')].every((h) => h.id), 'headings need ids');
-  console.log('all epub tests passed');
+  let failed = 0;
+  const check = async (name, fn) => {
+    try { await fn(); console.log(`  ✓ ${name}`); } catch (e) { failed++; console.log(`  ✗ ${name}\n      ${e.message}`); }
+  };
+  const parse = (buf, name = 't.epub') =>
+    w.LocalBooks.parseEpub({ name, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) });
+  const htmlOf = (b) => { const d = w.document.createElement('div'); d.innerHTML = b.html; return d; };
+  const CONTAINER = ['META-INF/container.xml', '<?xml version="1.0"?><container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OPS/book.opf"/></rootfiles></container>'];
+  const opf = (items, spine, extra = '', meta = '<dc:title>T</dc:title>') =>
+    ['OPS/book.opf', `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">${meta}</metadata><manifest>${items}</manifest><spine ${extra}>${spine}</spine></package>`];
+  const page = (body) => `<html xmlns="http://www.w3.org/1999/xhtml"><body>${body}</body></html>`;
+  const rejects = async (buf, re) => {
+    let err = null;
+    try { await parse(buf); } catch (e) { err = e; }
+    assert.ok(err, 'expected an error');
+    assert.match(err.message, re);
+  };
+
+  await check('hostile markup is stripped, structure kept', async () => {
+    assert.equal(book.title, 'Test Book');
+    assert.ok(!/script|onclick|onerror|iframe|<img|javascript:|style=|<a /i.test(book.html), 'unsafe markup survived: ' + book.html);
+    assert.equal(w.pwned, undefined, 'script executed');
+    assert.match(book.html, /<strong>bold<\/strong>/);
+    assert.ok(div.querySelector('ol[start="3"]'), 'ol start kept');
+  });
+  await check('every spine document opens a chapter (h1), nav title used', async () => {
+    assert.equal(div.querySelectorAll('h1').length, 2);
+    assert.equal(div.querySelector('h1').textContent, 'Opening');
+    assert.ok([...div.querySelectorAll('h1,h2,h3')].every((h) => h.id), 'headings need ids');
+  });
+  await check('random bytes are rejected with a clear message', () =>
+    rejects(Buffer.from('this is not a zip file at all, just text'), /Not a valid EPUB/));
+  await check('a zip without container.xml is rejected', () =>
+    rejects(zip([['mimetype', 'application/epub+zip'], ['hello.txt', 'hi']]), /Not an EPUB/));
+  await check('a truncated EPUB is rejected as damaged (no hang/crash)', () => {
+    const full = fixture();
+    return rejects(full.subarray(0, Math.floor(full.length * 0.6)), /Not a valid EPUB|Damaged/);
+  });
+  await check('a corrupted entry is reported as damaged', () => {
+    const full = Buffer.from(fixture());
+    const at = full.indexOf(Buffer.from('OPS/text/a.xhtml')) + 40; // inside the first deflated chapter
+    for (let i = 0; i < 30; i++) full[at + i] ^= 0xff;
+    return rejects(full, /Damaged|No readable text/);
+  });
+  await check('DRM-protected EPUB (encryption.xml on chapters) is refused', () =>
+    rejects(zip([['mimetype', 'application/epub+zip'], CONTAINER,
+      ['META-INF/encryption.xml', '<encryption><EncryptedData><CipherData><CipherReference URI="OPS/a.xhtml"/></CipherData></EncryptedData></encryption>'],
+      opf('<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>', '<itemref idref="a"/>'),
+      ['OPS/a.xhtml', page('<p>garbage</p>')]]), /DRM/));
+  await check('font obfuscation alone is NOT treated as DRM', async () => {
+    const b = await parse(zip([['mimetype', 'application/epub+zip'], CONTAINER,
+      ['META-INF/encryption.xml', '<encryption><EncryptedData><CipherData><CipherReference URI="OPS/f.otf"/></CipherData></EncryptedData></encryption>'],
+      opf('<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>', '<itemref idref="a"/>'),
+      ['OPS/a.xhtml', page('<h1>One</h1><p>Readable.</p>')]]));
+    assert.match(b.html, /Readable/);
+  });
+  await check('Adobe rights.xml is refused as DRM', () =>
+    rejects(zip([['mimetype', 'application/epub+zip'], CONTAINER, ['META-INF/rights.xml', '<rights/>'],
+      opf('<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>', '<itemref idref="a"/>'),
+      ['OPS/a.xhtml', page('<p>x</p>')]]), /DRM/));
+  await check('images-only EPUB says there is no readable text', () =>
+    rejects(zip([['mimetype', 'application/epub+zip'], CONTAINER,
+      opf('<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>', '<itemref idref="a"/>'),
+      ['OPS/a.xhtml', page('<img src="p1.jpg"/><svg><text>x</text></svg>')]]), /No readable text/));
+  await check('EPUB 2 with only an NCX table of contents gets chapter titles', async () => {
+    const b = await parse(zip([['mimetype', 'application/epub+zip'], CONTAINER,
+      opf('<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>',
+        '<itemref idref="a"/>', 'toc="ncx"'),
+      ['OPS/toc.ncx', '<ncx><navMap><navPoint><navLabel><text>From NCX</text></navLabel><content src="a.xhtml"/></navPoint></navMap></ncx>'],
+      ['OPS/a.xhtml', page('<p>Body only.</p>')]]));
+    assert.equal(htmlOf(b).querySelector('h1').textContent, 'From NCX');
+  });
+  await check('relative ../ and %20 paths resolve; missing spine files are skipped', async () => {
+    const b = await parse(zip([['mimetype', 'application/epub+zip'], CONTAINER,
+      opf('<item id="a" href="../OPS/My%20Chapter.xhtml" media-type="application/xhtml+xml"/><item id="gone" href="nope.xhtml" media-type="application/xhtml+xml"/>',
+        '<itemref idref="gone"/><itemref idref="a"/>'),
+      ['OPS/My Chapter.xhtml', page('<h1>Found</h1><p>Yes.</p>')]]));
+    assert.match(b.html, /Found/);
+  });
+  await check('uncompressed (stored) chapters are read', async () => {
+    const b = await parse(zip([['mimetype', 'application/epub+zip'], CONTAINER,
+      opf('<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>', '<itemref idref="a"/>'),
+      ['OPS/a.xhtml', page('<h1>Stored</h1><p>Plain.</p>'), { store: true }]]));
+    assert.match(b.html, /Plain/);
+  });
+  await check('duplicate and non-Latin headings still get unique ids', async () => {
+    const b = await parse(zip([['mimetype', 'application/epub+zip'], CONTAINER,
+      opf('<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>', '<itemref idref="a"/>', '', '<dc:title>गीता</dc:title>'),
+      ['OPS/a.xhtml', page('<h1>अध्याय</h1><p>x</p><h2>Same</h2><p>y</p><h2>Same</h2><p>z</p><h2>अध्याय</h2><p>w</p>')]]));
+    const ids = [...htmlOf(b).querySelectorAll('h1,h2,h3')].map((h) => h.id);
+    assert.equal(new Set(ids).size, ids.length, `ids not unique: ${ids}`);
+    assert.equal(b.title, 'गीता');
+  });
+  await check('same file twice gets the same id (re-adding replaces, not duplicates)', async () => {
+    const f = fixture();
+    assert.equal((await parse(f)).id, (await parse(f)).id);
+  });
+  await check('linear="no" spine items (e.g. pop-up notes) are left out', async () => {
+    const b = await parse(zip([['mimetype', 'application/epub+zip'], CONTAINER,
+      opf('<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/><item id="n" href="n.xhtml" media-type="application/xhtml+xml"/>',
+        '<itemref idref="a"/><itemref idref="n" linear="no"/>'),
+      ['OPS/a.xhtml', page('<h1>Main</h1><p>Text.</p>')], ['OPS/n.xhtml', page('<p>Footnote popup</p>')]]));
+    assert.doesNotMatch(b.html, /Footnote popup/);
+  });
+
+  console.log(failed ? `\n${failed} epub test(s) failed` : '\nall epub tests passed');
+  if (failed) process.exit(1);
 }

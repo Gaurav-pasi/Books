@@ -12,6 +12,11 @@ import re
 import shutil
 import subprocess
 import sys
+
+# Windows consoles default to cp1252, which can't print ✓ or many book titles.
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    sys.stderr.reconfigure(encoding='utf-8', errors='replace')
 import uuid
 import zipfile
 from pathlib import Path
@@ -90,6 +95,9 @@ def pick_title(meta_title: str, hint: str, stem: str) -> str:
 
 NUM_WORDS = ("one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
              "fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|twenty[- ]\\w+|thirty")
+WORD_NUM = {w: i for i, w in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen twenty".split())}
 CHAPTER_LINE = re.compile(rf"^(chapter|part|step|lesson|law)\s+(\d+|[ivxlc]+|{NUM_WORDS})\b.{{0,70}}$", re.I)
 
 
@@ -170,16 +178,36 @@ def split_by_chapter_lines(lines: list[str], book_title: str):
     """For PDFs without bookmarks: start a chapter at each 'Chapter 3' /
     'CHAPTER THREE' line. Tiny chunks (a printed table of contents) are merged
     back into the chunk before them."""
+    def is_title(l):
+        return bool(CHAPTER_LINE.match(l)) and not l.rstrip().endswith((".", ",", ";")) and "," not in l[:20]
+
+    def key_of(l):  # "Chapter One: Lesson 1" and "CHAPTER 1" -> "chapter 1"
+        w = re.sub(r"\W+", " ", l).strip().lower().split()[:2]
+        if len(w) == 2 and w[1] in WORD_NUM:
+            w[1] = str(WORD_NUM[w[1]])
+        return " ".join(w)
+
+    # A printed contents page lists several different chapters within a few
+    # lines; those entries are not chapter starts.
+    cand = [i for i, l in enumerate(lines) if is_title(l)]
+    words_between = lambda a, b: sum(len(x.split()) for x in lines[a + 1:b])
+    close = set()
+    for a, b in zip(cand, cand[1:]):
+        if key_of(lines[a]) != key_of(lines[b]) and words_between(a, b) < 30:
+            close.update((a, b))
+    # ...and the same chapter appears again later (its real start).
+    toc = {i for i in close
+           if any(key_of(lines[j]) == key_of(lines[i]) for j in cand if j > i and j not in close)}
+
     chunks = [[book_title, []]]
-    seen = set()
+    current_key = None
     i = 0
     while i < len(lines):
         l = lines[i]
-        # Key on "chapter three" so a repeated chapter number is not a new chapter.
-        key = " ".join(re.sub(r"\W+", " ", l).strip().lower().split()[:2])
-        is_title = CHAPTER_LINE.match(l) and not l.rstrip().endswith((".", ",", ";")) and "," not in l[:20]
-        if is_title and key not in seen:
-            seen.add(key)
+        key = key_of(l)
+        # Same chapter number again inside its own chapter = running header.
+        if is_title(l) and i not in toc and key != current_key:
+            current_key = key
             title = l
             nxt = lines[i + 1] if i + 1 < len(lines) else ""
             # "CHAPTER 3" on its own line, real title on the next one.

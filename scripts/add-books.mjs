@@ -70,8 +70,13 @@ function expand(p) {
   if (fs.statSync(abs).isDirectory()) {
     return fs.readdirSync(abs).filter((f) => /\.(pdf|epub)$/i.test(f)).map((f) => path.join(abs, f));
   }
+  if (!/\.(pdf|epub)$/i.test(abs)) { console.warn(`⚠ Skipping ${path.basename(abs)}: only .pdf and .epub files can be added`); return []; }
   return [abs];
 }
+
+// Below this many words a "book" is almost certainly a scanned PDF (images of
+// pages, no text layer). Adding it would publish an empty book, so skip it.
+const MIN_WORDS = 1500;
 
 fs.mkdirSync(EPUB_DIR, { recursive: true });
 const added = [];
@@ -96,16 +101,29 @@ for (const file of inputs.flatMap(expand)) {
   const r = run('python', pyArgs, {
     capture: true, allowFail: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
   });
+  if (r.error) {
+    throw new Error('Python is not installed or not on PATH (needed to convert PDFs; install Python 3 and `pip install pypdf`).');
+  }
   if (r.status !== 0) {
-    console.warn(`  ✗ failed: ${(r.stderr || '').trim().split('\n').pop()}`);
-    flagged.push(`${path.basename(file)}: conversion failed`);
+    const why = (r.stderr || '').trim().split('\n').pop() || 'unknown error';
+    const hint = /No module named 'pypdf'/.test(r.stderr || '') ? ' — run: pip install pypdf'
+      : /encrypt|decrypt|password/i.test(r.stderr || '') ? ' — the PDF is password-protected' : '';
+    console.warn(`  ✗ failed: ${why}${hint}`);
+    flagged.push(`${path.basename(file)}: conversion failed${hint}`);
+    fs.rmSync(out, { force: true });
     continue;
   }
   const summary = (r.stdout || '').split('\n')[0];
-  console.log(`  ✓ ${summary}`);
   const m = summary.match(/(\d+) chapters, (\d+) words/);
-  if (m && (+m[1] <= 1 || +m[2] < 3000)) {
-    flagged.push(`${path.basename(file)}: ${m[1]} chapter(s), ${m[2]} words — may be scanned or have no chapter list`);
+  if (!m || +m[2] < MIN_WORDS) {
+    fs.rmSync(out, { force: true });
+    console.warn(`  ✗ skipped: only ${m ? m[2] : 0} words of text — probably a scanned PDF (pages are images).`);
+    flagged.push(`${path.basename(file)}: skipped — no text layer (scanned). Needs OCR first.`);
+    continue;
+  }
+  console.log(`  ✓ ${summary}`);
+  if (+m[1] <= 1) {
+    flagged.push(`${path.basename(file)}: added as one long chapter (no chapter list found) — use Contents to jump between sections`);
   }
   added.push(path.basename(out));
 }
@@ -114,6 +132,8 @@ console.log('\n🔒 Rebuilding encrypted library…');
 run('node', ['scripts/encrypt.mjs']);
 console.log('🧪 Running tests…');
 run('npm', ['test', '--silent'], { shell: true });
+console.log('🔎 Verifying what will be published…');
+run('node', ['scripts/verify-library.mjs']); // decrypts every file; stops before any push on failure
 
 if (flagged.length) {
   console.log('\n⚠ Check these:');
@@ -127,14 +147,21 @@ if (!push) {
 
 // ---- Public repo: ciphertext + app code only. Generic message (no titles).
 console.log('\n⬆ Publishing public repo…');
-git(ROOT, 'add', 'data', 'assets', 'index.html', 'sw.js', 'scripts', 'package.json', 'package-lock.json', '.gitignore');
+git(ROOT, 'add', '-A', 'data', 'assets', 'index.html', 'sw.js', 'scripts', 'package.json', 'package-lock.json', '.gitignore');
 if (git(ROOT, 'diff', '--cached', '--quiet').status !== 0) {
   git(ROOT, 'commit', '-q', '-m', `Update encrypted library${CO_AUTHOR}`);
-  const p = git(ROOT, 'push', '-q', 'origin', 'main');
-  if (p.status !== 0) throw new Error('public push failed: ' + p.stderr);
-  console.log('  ✓ pushed');
-} else {
-  console.log('  (no changes)');
+}
+pushIfAhead(ROOT, 'public');
+
+// Push whenever local is ahead of GitHub — including a commit left behind by
+// an earlier run whose push failed (e.g. offline).
+function pushIfAhead(dir, label) {
+  git(dir, 'fetch', '-q', 'origin');
+  const ahead = +(git(dir, 'rev-list', '--count', 'origin/main..HEAD').stdout || '0').trim();
+  if (!ahead) { console.log('  (nothing new)'); return; }
+  const p = git(dir, 'push', '-q', 'origin', 'main');
+  if (p.status !== 0) throw new Error(`${label} push failed (${(p.stderr || '').trim()}). Your commit is saved; run \`npm run sync\` again when online.`);
+  console.log(`  ✓ pushed ${ahead} commit${ahead === 1 ? '' : 's'}`);
 }
 
 // ---- Private repo: everything except secrets and dependencies.
@@ -164,16 +191,26 @@ function mirror(srcDir, dstDir, top) {
   }
 }
 mirror(ROOT, PRIVATE_DIR, true);
+// The mirror only adds/updates. In folders the build manages, also delete
+// what's gone locally (a removed book, a replaced ciphertext file).
+for (const rel of ['data/books', 'source/epub']) {
+  const src = path.join(ROOT, rel);
+  const dst = path.join(PRIVATE_DIR, rel);
+  if (!fs.existsSync(dst)) continue;
+  const keep = new Set(fs.existsSync(src) ? fs.readdirSync(src) : []);
+  for (const f of fs.readdirSync(dst)) if (!keep.has(f)) fs.rmSync(path.join(dst, f), { force: true });
+}
 git(PRIVATE_DIR, 'add', '-A');
-git(PRIVATE_DIR, 'add', '-f', 'source', '_ledger', 'docs', 'Transcripts', 'Books Pdf', 'SESSION_LOG.md', 'test-screenshots');
+// Force-add the private-only (gitignored) folders that exist; a missing one
+// would make `git add` fail as a whole and silently add nothing.
+const privateOnly = ['source', '_ledger', 'docs', 'Transcripts', 'Books Pdf', 'SESSION_LOG.md', 'test-screenshots']
+  .filter((p) => fs.existsSync(path.join(PRIVATE_DIR, p)));
+const fa = git(PRIVATE_DIR, 'add', '-A', '-f', ...privateOnly);
+if (fa.status !== 0) throw new Error('could not stage private files: ' + fa.stderr);
 if (git(PRIVATE_DIR, 'ls-files', '.env').stdout.trim()) throw new Error('refusing: .env is tracked in private repo');
 if (git(PRIVATE_DIR, 'diff', '--cached', '--quiet').status !== 0) {
   const msg = added.length ? `Add books: ${added.map((f) => f.replace(/\.epub$/i, '')).join(', ')}` : 'Sync library';
   git(PRIVATE_DIR, 'commit', '-q', '-m', msg + CO_AUTHOR);
-  const p = git(PRIVATE_DIR, 'push', '-q', 'origin', 'main');
-  if (p.status !== 0) throw new Error('private push failed: ' + p.stderr);
-  console.log('  ✓ pushed');
-} else {
-  console.log('  (no changes)');
 }
+pushIfAhead(PRIVATE_DIR, 'private');
 console.log('\n✅ Done. Open the app on any unlocked device — new books are on the "Full books" shelf.');

@@ -319,6 +319,154 @@ test('panel closes on Escape before leaving the reader', () => {
   assert.equal(window.document.getElementById('reader-screen').hidden, false, 'left the reader too early');
 });
 
+// ---------------------------------------------------------------- full books
+// A "full book" is listed in the library index with `src` and no `html`; its
+// text lives in its own AES-GCM file fetched + decrypted on first open.
+const b64 = (u8) => Buffer.from(u8).toString('base64');
+const FULL_HTML =
+  '<h1 id="one">Part One</h1>' + `<p>${'Full book text here. '.repeat(40)}</p>` +
+  '<h1 id="two">Part Two</h1>' + `<p>${'More of the full book. '.repeat(40)}</p>`;
+let fetchCalls = [];
+let fetchDelay = 0;
+let serveFiles = new Map();
+
+async function makeKeyAndFile(html) {
+  const key = await webcrypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const ct = await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, new TextEncoder().encode(JSON.stringify({ html })));
+  return { key, file: { iv: b64(iv), data: b64(new Uint8Array(ct)) } };
+}
+function installFetch() {
+  window.fetch = async (url) => {
+    fetchCalls.push(String(url));
+    if (fetchDelay) await new Promise((r) => setTimeout(r, fetchDelay));
+    const body = serveFiles.get(String(url));
+    if (!body) return { ok: false, status: 404, json: async () => ({}) };
+    return { ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(body)) };
+  };
+}
+const fullBook = (id, src) => ({ id, kind: 'full', title: `Full ${id}`, subtitle: '', author: 'A', cover: '#123', src, words: 400 });
+const toastText = () => window.document.getElementById('toast').textContent;
+const closeReader = () => { if (!window.document.getElementById('reader-screen').hidden) window.document.getElementById('back-to-library').click(); };
+
+test('full book: fetched, decrypted and opened on first open', async () => {
+  closeReader();
+  const { key, file } = await makeKeyAndFile(FULL_HTML);
+  serveFiles = new Map([['data/books/a.json', file]]);
+  fetchCalls = [];
+  installFetch();
+  window.__key = key;
+  window.__fb = fullBook('full-a', 'data/books/a.json');
+  run('libraryKey = window.__key; library = { books: [window.__book, window.__fb] }; renderLibrary(); showScreen("library")');
+  await run('openBook(window.__fb)');
+  await waitFor(() => get('currentBook') && get('currentBook').id === 'full-a' && get('pageFlip'), 'full book to open');
+  assert.match(window.__fb.html, /Part Two/, 'html not attached to the book');
+  assert.equal(fetchCalls.filter((u) => u.includes('a.json')).length, 1);
+  assert.equal(window.document.getElementById('reader-screen').hidden, false);
+});
+
+test('full book: second open uses the already-decrypted text (no refetch)', async () => {
+  closeReader();
+  fetchCalls = [];
+  await run('openBook(window.__fb)');
+  await waitFor(() => get('pageFlip'), 'reopen');
+  assert.equal(fetchCalls.length, 0, 'should not fetch again');
+});
+
+test('full book: library groups full books on their own shelf', () => {
+  closeReader();
+  assert.equal(window.document.getElementById('full-shelf').hidden, false);
+  assert.equal(window.document.querySelectorAll('#full-grid .book-card').length, 1);
+  assert.equal(window.document.querySelectorAll('#book-grid .book-card').length, 1);
+  assert.match(window.document.getElementById('library-count').textContent, /1 full book\b/);
+});
+
+test('full book: missing file shows a message and stays on the library', async () => {
+  closeReader();
+  window.__missing = fullBook('full-missing', 'data/books/nope.json');
+  run('library.books.push(window.__missing); currentBook = null');
+  await run('openBook(window.__missing)');
+  assert.equal(window.document.getElementById('reader-screen').hidden, true, 'must not enter the reader');
+  assert.equal(get('currentBook'), null, 'currentBook must not change on failure');
+  assert.match(toastText(), /Could not open|internet/i);
+  assert.equal(window.document.getElementById('loading-overlay').hidden, true, 'loader left on screen');
+});
+
+test('full book: wrong key / tampered file fails cleanly', async () => {
+  const { file } = await makeKeyAndFile(FULL_HTML); // encrypted under a different key
+  serveFiles.set('data/books/bad.json', file);
+  window.__bad = fullBook('full-bad', 'data/books/bad.json');
+  run('library.books.push(window.__bad)');
+  await run('openBook(window.__bad)');
+  assert.equal(window.document.getElementById('reader-screen').hidden, true);
+  assert.equal(window.__bad.html, undefined, 'no html should be attached');
+});
+
+test('full book: double-click opens once (no duplicate fetch or layout)', async () => {
+  const { file } = await makeKeyAndFile(FULL_HTML);
+  // same key as libraryKey is needed: re-encrypt under the live key
+  const iv = webcrypto.getRandomValues(new Uint8Array(12));
+  const ct = await webcrypto.subtle.encrypt({ name: 'AES-GCM', iv }, window.__key, new TextEncoder().encode(JSON.stringify({ html: FULL_HTML })));
+  serveFiles.set('data/books/c.json', { iv: b64(iv), data: b64(new Uint8Array(ct)) });
+  void file;
+  window.__c = fullBook('full-c', 'data/books/c.json');
+  run('library.books.push(window.__c)');
+  fetchCalls = [];
+  fetchDelay = 30;
+  await Promise.all([run('openBook(window.__c)'), run('openBook(window.__c)')]);
+  fetchDelay = 0;
+  assert.equal(fetchCalls.filter((u) => u.includes('c.json')).length, 1, `fetched ${fetchCalls.length}x`);
+  await waitFor(() => get('currentBook') && get('currentBook').id === 'full-c', 'open c');
+});
+
+test('full book: search covers opened full books and says when some are not searched', () => {
+  run("openPanel('search')");
+  const input = window.document.getElementById('search-input');
+  input.value = 'full book';
+  run('renderSearch()'); // the input handler is debounced; call it directly
+  const text = window.document.getElementById('search-results').textContent;
+  assert.match(text, /Full full-c|Full full-a/, 'opened full book should be searchable');
+  assert.match(text, /not searched|open them/i, 'should mention unopened full books');
+  run('closePanel()');
+});
+
+test('titles from EPUB metadata are escaped on the shelf', () => {
+  closeReader();
+  window.__evil = { ...fullBook('full-evil', 'data/books/x.json'), title: '<img src=x onerror="window.__pwn=1">Evil', author: '<b>x</b>' };
+  run('library.books.push(window.__evil); renderLibrary()');
+  const grid = window.document.getElementById('full-grid');
+  assert.equal(grid.querySelector('img'), null, 'markup in a title must not become elements');
+  assert.equal(grid.querySelector('b'), null);
+  assert.match(grid.textContent, /<img src=x/);
+});
+
+test('continue-reading chapter name ignores markup in headings', () => {
+  const name = get('chapterNameForAnchor')({ html: '<h1 id="h">Hello <em>there</em></h1><p id="p">x</p>' }, 'p');
+  assert.equal(name, 'Hello there');
+});
+
+test('removing a device book clears its progress, marks and card', async () => {
+  const removed = [];
+  window.LocalBooks = { list: async () => [], remove: async (id) => { removed.push(id); }, save: async () => {} };
+  window.__loc = { id: 'local-zz', title: 'Local', author: 'A', cover: '#222', html: '<h1 id="l">L</h1><p>t</p>', local: true };
+  run("localBooks = [window.__loc]; localLoaded = true; renderLibrary()");
+  window.localStorage.setItem('lib_positions_v1', JSON.stringify({ 'local-zz': { page: 3, total: 9 } }));
+  window.localStorage.setItem('lib_marks_v1', JSON.stringify({ 'local-zz': { bookmarks: [{ anchor: 'l' }], notes: {} } }));
+  const card = window.document.querySelector('#device-grid .book-card');
+  card.querySelector('.local-remove-btn').click();
+  assert.equal(window.document.getElementById('reader-screen').hidden, true, 'clicking ✕ must not open the book');
+  card.querySelector('.lr-yes').click();
+  await waitFor(() => removed.length === 1, 'remove call');
+  await waitFor(() => !window.document.querySelector('#device-grid .book-card'), 'card gone');
+  assert.equal(JSON.parse(window.localStorage.getItem('lib_positions_v1'))['local-zz'], undefined);
+  assert.equal(JSON.parse(window.localStorage.getItem('lib_marks_v1'))['local-zz'], undefined);
+});
+
+test('logout forgets the in-memory key', async () => {
+  window.document.getElementById('logout-btn').click();
+  await waitFor(() => get('libraryKey') === null, 'key cleared');
+});
+
 (async () => {
   for (const [name, fn] of TESTS) {
     try {

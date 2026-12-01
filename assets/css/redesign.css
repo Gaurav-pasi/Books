@@ -555,6 +555,29 @@ kbd {
   text-align: center;
 }
 
+/* No device-only books: collapse to one quiet link under the shelves. */
+.add-epub-extra { display: none; }
+.device-shelf.is-empty {
+  border-top: none;
+  margin-top: 28px;
+  padding-top: 0;
+}
+.device-shelf.is-empty .device-head { justify-content: center; margin: 0; }
+.device-shelf.is-empty .device-head > div,
+.device-shelf.is-empty .device-empty,
+.device-shelf.is-empty #device-grid { display: none; }
+.device-shelf.is-empty .add-epub-btn {
+  min-height: 40px;
+  border-color: rgba(232, 201, 122, 0.22);
+  background: transparent;
+  color: #d9c6a3;
+  font-weight: 500;
+  font-size: 0.85rem;
+}
+.device-shelf.is-empty .add-epub-extra { display: inline; }
+/* Hide the native "No file chosen" text completely; the label is the control. */
+.add-epub-btn input { clip-path: inset(50%); pointer-events: none; }
+
 .local-remove {
   position: absolute;
   top: 8px; right: 8px;

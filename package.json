@@ -8,10 +8,11 @@
     "build": "node scripts/encrypt.mjs",
     "encrypt": "node scripts/encrypt.mjs",
     "serve": "npx --yes http-server -p 8080 -c-1",
-    "test": "node scripts/test-paginate.mjs && node scripts/test-app-smoke.mjs && node scripts/test-epub.mjs",
+    "test": "node scripts/test-paginate.mjs && node scripts/test-app-smoke.mjs && node scripts/test-epub.mjs && python scripts/test_pdf2epub.py",
     "audit": "node scripts/audit-book.mjs",
     "add": "node scripts/add-books.mjs",
-    "sync": "node scripts/add-books.mjs"
+    "sync": "node scripts/add-books.mjs",
+    "verify": "node scripts/verify-library.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.5",

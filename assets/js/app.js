@@ -244,6 +244,7 @@ const deviceGrid = $('device-grid');
 const fullGrid = $('full-grid');
 const fullShelf = $('full-shelf');
 const deviceEmpty = $('device-empty');
+const deviceShelf = $('device-shelf');
 const epubInput = $('epub-input');
 
 // ------------------------------------------------------------
@@ -461,9 +462,9 @@ function chapterNameForAnchor(book, anchor) {
   const re = /<h1[^>]*>([\s\S]*?)<\/h1>/g;
   let m;
   while ((m = re.exec(html)) && m.index <= at) name = m[1];
-  const tmp = document.createElement('div');
+  const tmp = document.createElement('template'); // inert: never loads or runs anything
   tmp.innerHTML = name;
-  return (tmp.textContent || '').trim();
+  return (tmp.content.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
 function renderContinue() {
@@ -564,8 +565,30 @@ function bookCard(book) {
   return card;
 }
 
+// Each rebuild that changes a book gives it a new file name, so old cached
+// ciphertext would pile up on the phone forever. Once per unlock, drop cached
+// book files the current library no longer points to.
+let prunedFor = null;
+async function pruneBookCache() {
+  if (!library || prunedFor === library || !('caches' in window)) return;
+  prunedFor = library;
+  try {
+    const keep = new Set(library.books.filter((b) => b.src).map((b) => new URL(b.src, location.href).pathname));
+    for (const name of await caches.keys()) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        const p = new URL(req.url).pathname;
+        if (p.includes('/data/books/') && !keep.has(p)) await cache.delete(req);
+      }
+    }
+  } catch {
+    /* cache cleanup is best-effort */
+  }
+}
+
 function renderLibrary() {
   if (!localLoaded) loadLocalBooks();
+  pruneBookCache();
   renderContinue();
   bookGrid.innerHTML = '';
   const fullBooks = library.books.filter((b) => b.kind === 'full');
@@ -579,6 +602,8 @@ function renderLibrary() {
     deviceGrid.innerHTML = '';
     for (const book of localBooks) deviceGrid.appendChild(bookCard(book));
     if (deviceEmpty) deviceEmpty.hidden = localBooks.length > 0;
+    // With no device-only books the section shrinks to one small link.
+    if (deviceShelf) deviceShelf.classList.toggle('is-empty', localBooks.length === 0);
   }
   const n = library.books.length - fullBooks.length;
   libraryCount.textContent =
@@ -671,8 +696,17 @@ function escapeHtml(s) {
 // Full books live in their own encrypted file (data/books/<hmac>.json) and are
 // fetched + decrypted with the library key only when first opened. The service
 // worker keeps the ciphertext, so a book opened once also reads offline.
-async function ensureBookHtml(book) {
-  if (book.html || !book.src) return true;
+// One download per book even if it's opened twice quickly (double tap).
+const bookLoads = new Map();
+function ensureBookHtml(book) {
+  if (book.html || !book.src) return Promise.resolve(true);
+  if (!bookLoads.has(book.id)) {
+    bookLoads.set(book.id, loadBookHtml(book).finally(() => bookLoads.delete(book.id)));
+  }
+  return bookLoads.get(book.id);
+}
+
+async function loadBookHtml(book) {
   if (!libraryKey) return false;
   showLoading('Opening book…');
   try {
@@ -698,7 +732,19 @@ async function ensureBookHtml(book) {
   }
 }
 
-async function openBook(book) {
+// A second open of the same book while the first is still loading joins it
+// instead of laying the book out twice.
+let opening = null;
+function openBook(book) {
+  if (opening && opening.id === book.id) return opening.promise;
+  const promise = openBookNow(book).finally(() => {
+    if (opening && opening.promise === promise) opening = null;
+  });
+  opening = { id: book.id, promise };
+  return promise;
+}
+
+async function openBookNow(book) {
   if (!(await ensureBookHtml(book))) return;
   currentBook = book;
   readerTitle.textContent = book.title;
@@ -1192,11 +1238,12 @@ noteDelete.addEventListener('click', () => {
 // Search runs over the decrypted HTML of every book, section by section, so a
 // hit can be turned into a jump target.
 function bookSections(book) {
-  const doc = document.createElement('div');
+  // <template> content is inert: nothing in it loads or runs while we read it.
+  const doc = document.createElement('template');
   doc.innerHTML = book.html || '';
   const sections = [];
   let current = { anchor: null, title: book.title, text: '' };
-  for (const node of Array.from(doc.childNodes)) {
+  for (const node of Array.from(doc.content.childNodes)) {
     if (node.nodeType === 1 && /^H[1-6]$/.test(node.tagName)) {
       if (current.text.trim()) sections.push(current);
       current = {
@@ -1266,6 +1313,15 @@ function renderSearch() {
 
   if (!total) {
     searchResults.innerHTML = `<p class="panel-empty">Nothing found for “${escapeHtml(q)}”.</p>`;
+  }
+  // Full books are only downloaded when opened, so their text can't be
+  // searched before that — say so instead of silently missing them.
+  const unopened = allBooks().filter((b) => b.src && !b.html).length;
+  if (unopened) {
+    const note = document.createElement('p');
+    note.className = 'panel-hint';
+    note.textContent = `${unopened} full book${unopened === 1 ? ' is' : 's are'} not searched yet. Open them once to include them.`;
+    searchResults.appendChild(note);
   }
 }
 

@@ -144,16 +144,18 @@ async function main() {
   // e.g. after changing the password.
   const outPath = path.join(DATA_DIR, 'library.json');
   let salt = null;
+  let prevPlain = null;
   if (process.env.REKEY !== '1' && fs.existsSync(outPath)) {
     try {
       const prev = JSON.parse(fs.readFileSync(outPath, 'utf-8'));
       const prevSalt = Buffer.from(prev.salt, 'base64');
       const prevKey = await deriveKey(PASSWORD, prevSalt);
-      await subtle.decrypt(
+      const prevBytes = await subtle.decrypt(
         { name: 'AES-GCM', iv: Buffer.from(prev.library.iv, 'base64') },
         prevKey,
         Buffer.from(prev.library.data, 'base64')
       ); // proves the password still matches this salt
+      prevPlain = new TextDecoder().decode(prevBytes);
       salt = new Uint8Array(prevSalt);
       console.log('🔑 Reusing existing salt — unlocked devices stay unlocked.');
     } catch {
@@ -177,6 +179,8 @@ async function main() {
     ? fs.readdirSync(EPUB_DIR).filter((f) => f.toLowerCase().endsWith('.epub')).sort()
     : [];
   if (epubs.length) console.log(`\n📚 Full books (${epubs.length}):`);
+  const seenTitles = new Map();   // "title|author" -> file, to skip duplicates
+  const usedIds = new Set(books.map((b) => b.id));
   for (const f of epubs) {
     let parsed;
     try {
@@ -186,6 +190,13 @@ async function main() {
       continue;
     }
     const over = epubMeta[f] || {};
+    // The same book from two folders (or two downloads) appears once.
+    const dupKey = `${(over.title || parsed.title).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}|${(over.author || parsed.author || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()}`;
+    if (seenTitles.has(dupKey)) {
+      console.warn(`  ⚠ Skipping ${f}: same book as ${seenTitles.get(dupKey)}`);
+      continue;
+    }
+    seenTitles.set(dupKey, f);
     const name = createHmac('sha256', `${PASSWORD}|${saltTag}|book-file`).update(parsed.html).digest('hex').slice(0, 32);
     const rel = `data/books/${name}.json`;
     const abs = path.join(ROOT, rel);
@@ -195,10 +206,16 @@ async function main() {
     }
     liveFiles.add(`${name}.json`);
     const title = over.title || parsed.title;
-    const slug = title.toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60);
+    // Stable id (reading position + bookmarks key off it). Non-Latin titles
+    // slug to nothing, so fall back to the file name; never reuse an id.
+    let slug = title.toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/\s+/g, '-').slice(0, 60);
+    if (!slug) slug = createHash('sha256').update(f).digest('hex').slice(0, 12);
+    let id = `full-${slug}`;
+    for (let n = 2; usedIds.has(id); n++) id = `full-${slug}-${n}`;
+    usedIds.add(id);
     const words = countWords(parsed.html);
     books.push({
-      id: `full-${slug}`,
+      id,
       kind: 'full',
       title,
       subtitle: over.subtitle || '',
@@ -216,6 +233,12 @@ async function main() {
 
   // Encrypt the library index (notes books inline + full-book pointers)
   const library = JSON.stringify({ books });
+  if (prevPlain === library) {
+    // Same content: keep the existing ciphertext so nothing changes on disk,
+    // nothing gets committed, and no device re-downloads the library.
+    console.log(`\n🔒 Library unchanged (${books.length} books) — data/library.json left as is.\n`);
+    return;
+  }
   const encrypted = await encryptString(library, key);
 
   const output = {
