@@ -14,7 +14,7 @@
  * and is never touched here.
  */
 
-const SHELL_CACHE = 'library-shell-v8';
+const SHELL_CACHE = 'library-shell-v9';
 const DATA_CACHE = 'library-data-v1';
 
 const SHELL_ASSETS = [
@@ -50,7 +50,8 @@ self.addEventListener('activate', (event) => {
       .then((names) =>
         Promise.all(
           names
-            .filter((n) => n !== SHELL_CACHE && n !== DATA_CACHE)
+            // Keep the (encrypted) page-layout cache the app manages itself.
+            .filter((n) => n !== SHELL_CACHE && n !== DATA_CACHE && !n.startsWith('library-layout'))
             .map((n) => caches.delete(n))
         )
       )

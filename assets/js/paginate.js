@@ -8,7 +8,7 @@
 
 // Dynamically paginate raw HTML by measuring rendered height into chunks
 // that exactly fill page-content boxes — like a real book.
-function paginateHtmlForBox(html, contentW, contentH) {
+function* paginateSteps(html, contentW, contentH) {
   // Hidden measurement container styled like a real .page-content
   const pageWrap = document.createElement('div');
   pageWrap.className = 'page';
@@ -151,7 +151,12 @@ function paginateHtmlForBox(html, contentW, contentH) {
     return probe.scrollHeight <= contentH;
   };
 
+  try {
+  let done = 0;
   for (const block of blocks) {
+    // Hand control back every so often so a big book doesn't freeze the page
+    // (the async driver below shows progress; the sync wrapper ignores it).
+    if (++done % 120 === 0) yield done / blocks.length;
     if (block.nodeType === 3) {
       const wrap = document.createElement('p');
       wrap.textContent = block.textContent;
@@ -207,10 +212,39 @@ function paginateHtmlForBox(html, contentW, contentH) {
   }
 
   flushPage();
-  pageWrap.remove();
   return pages.length > 0 ? pages : [html];
+  } finally {
+    pageWrap.remove(); // also runs if a newer layout abandons this one
+  }
+}
+
+// Synchronous: runs the whole layout in one go (tests, small books).
+function paginateHtmlForBox(html, contentW, contentH) {
+  const it = paginateSteps(html, contentW, contentH);
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+  }
+}
+
+// Asynchronous: yields to the browser between slices so the loader keeps
+// animating and shows progress. `isStale()` lets a newer layout (resize,
+// font change) cancel this one.
+async function paginateHtmlForBoxAsync(html, contentW, contentH, onProgress, isStale) {
+  const it = paginateSteps(html, contentW, contentH);
+  let last = performance.now();
+  for (;;) {
+    const r = it.next();
+    if (r.done) return r.value;
+    if (isStale && isStale()) { it.return(); return null; }
+    if (performance.now() - last > 40) {
+      if (onProgress) onProgress(r.value);
+      await new Promise((res) => setTimeout(res, 0));
+      last = performance.now();
+    }
+  }
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { paginateHtmlForBox };
+  module.exports = { paginateHtmlForBox, paginateHtmlForBoxAsync };
 }

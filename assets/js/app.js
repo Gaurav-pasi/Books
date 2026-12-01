@@ -749,12 +749,13 @@ async function openBookNow(book) {
   currentBook = book;
   readerTitle.textContent = book.title;
   showScreen('reader');
-  // Pagination is synchronous and can take a moment on a large book, so show
-  // the loader and let the browser actually paint it before we block.
+  // Layout can take a moment on a large book: show the loader and let it paint.
+  const session = readerSession;
   showLoading('Laying out pages…');
   await nextPaint();
+  if (session !== readerSession) return; // left the reader before layout began
   try {
-    initFlipbook(book, getPosition(book.id));
+    await initFlipbook(book, getPosition(book.id));
   } catch (err) {
     console.error(err);
     readerTitle.textContent = book.title;
@@ -779,12 +780,14 @@ async function repaginate(restoreTo) {
   if (!currentBook) return;
   showLoading('Laying out pages…');
   await nextPaint();
+  const gen = layoutGen + 1;
   try {
-    initFlipbook(currentBook, restoreTo);
+    await initFlipbook(currentBook, restoreTo);
   } catch (err) {
     console.error(err);
   } finally {
-    hideLoading();
+    // A newer layout (another resize) may still be running: leave its loader up.
+    if (layoutGen === gen) hideLoading();
   }
 }
 
@@ -831,26 +834,70 @@ function isSpread(stage) {
 // paginateHtmlForBox() lives in assets/js/paginate.js (loaded before this
 // file) so it can be unit-tested — see scripts/test-paginate.mjs.
 
-function initFlipbook(book, restoreTo) {
+// ------------------------------------------------------------
+// Layout cache. Laying out a 250k-word book takes seconds (far longer on a
+// phone), so the finished pages of big books are kept per device and per
+// exact layout (page size, text size, spacing). They're encrypted with the
+// library key like everything else stored, so no plain text sits on disk.
+// ------------------------------------------------------------
+const LAYOUT_CACHE = 'library-layout-v1';
+const LAYOUT_VERSION = 1;      // bump when paginate.js output changes
+const LAYOUT_MIN_CHARS = 150000;
+const LAYOUT_KEEP = 8;         // most recent books kept
+let layoutGen = 0;
+let readerSession = 0;
+
+function layoutCacheable(book) {
+  return !!libraryKey && 'caches' in window && (book.html || '').length >= LAYOUT_MIN_CHARS;
+}
+async function layoutUrl(book, contentW, contentH) {
+  const rs = document.documentElement.style;
+  const sig = [LAYOUT_VERSION, book.id, book.html.length, contentW, contentH,
+    rs.getPropertyValue('--page-font'), rs.getPropertyValue('--reader-font-scale'),
+    rs.getPropertyValue('--reader-lh')].join('|');
+  const d = await subtle.digest('SHA-256', new TextEncoder().encode(sig));
+  const hex = Array.from(new Uint8Array(d)).slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return new URL(`__layout/${encodeURIComponent(book.id)}/${hex}`, location.href).href;
+}
+async function readLayout(url) {
+  try {
+    const res = await (await caches.open(LAYOUT_CACHE)).match(url);
+    if (!res) return null;
+    const enc = await res.json();
+    const plain = await subtle.decrypt({ name: 'AES-GCM', iv: b64ToBuf(enc.iv) }, libraryKey, b64ToBuf(enc.data));
+    const pages = JSON.parse(new TextDecoder().decode(plain));
+    return Array.isArray(pages) && pages.length ? pages : null;
+  } catch {
+    return null; // stale key, corrupt entry: just lay out again
+  }
+}
+async function writeLayout(url, book, pages) {
+  try {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, libraryKey, new TextEncoder().encode(JSON.stringify(pages)));
+    const b64 = (u8) => btoa(Array.from(u8, (c) => String.fromCharCode(c)).join(''));
+    const cache = await caches.open(LAYOUT_CACHE);
+    const prefix = new URL(`__layout/${encodeURIComponent(book.id)}/`, location.href).href;
+    const keys = await cache.keys();
+    for (const k of keys) if (k.url.startsWith(prefix)) await cache.delete(k); // one layout per book
+    await cache.put(url, new Response(JSON.stringify({ iv: b64(iv), data: b64(new Uint8Array(ct)), at: Date.now() })));
+    // Keep only the most recently laid-out books.
+    const rest = (await cache.keys()).filter((k) => !k.url.startsWith(prefix));
+    if (rest.length >= LAYOUT_KEEP) {
+      const dated = await Promise.all(rest.map(async (k) => [k, (await (await cache.match(k)).json()).at || 0]));
+      dated.sort((a, b) => a[1] - b[1]);
+      for (const [k] of dated.slice(0, rest.length - LAYOUT_KEEP + 1)) await cache.delete(k);
+    }
+  } catch {
+    /* storage full or unavailable: the book still opens, just not cached */
+  }
+}
+
+async function initFlipbook(book, restoreTo) {
   if (typeof St === 'undefined' || !St.PageFlip) {
     throw new Error('Page-flip library failed to load (assets/vendor/page-flip.browser.js)');
   }
-  if (pageFlip) {
-    try { pageFlip.destroy(); } catch {}
-    pageFlip = null;
-  }
-  let fb = document.getElementById('flipbook');
-  if (!fb) {
-    fb = document.createElement('div');
-    fb.id = 'flipbook';
-    fb.className = 'flipbook';
-    fb.setAttribute('role', 'document');
-    const stage = document.querySelector('.flipbook-stage');
-    const nextBtnEl = document.getElementById('next-page');
-    stage.insertBefore(fb, nextBtnEl);
-  }
-  fb.innerHTML = '';
-
+  const gen = ++layoutGen;
   const stage = document.querySelector('.flipbook-stage');
   const { pageW, pageH } = computePageSize(stage);
   // Type and margins scale with the page, so a big full-screen page gets
@@ -879,9 +926,36 @@ function initFlipbook(book, restoreTo) {
   const contentW = Math.max(pageW - padLeft - padRight, 200);
   const contentH = Math.max(pageH - padTop - padBottom, 300);
 
-  // Dynamically paginate. The caller is responsible for showing the loader and
-  // yielding to paint first — this call blocks the main thread.
-  const pageHtml = paginateHtmlForBox(book.html || '', contentW, contentH);
+  // Paginate in slices (the page stays responsive and the loader shows
+  // progress), or reuse this device's cached layout for a big book.
+  let pageHtml = null;
+  const cacheable = layoutCacheable(book);
+  const url = cacheable ? await layoutUrl(book, contentW, contentH) : null;
+  if (url) pageHtml = await readLayout(url);
+  if (gen !== layoutGen) return false;
+  if (!pageHtml) {
+    pageHtml = await paginateHtmlForBoxAsync(
+      book.html || '', contentW, contentH,
+      (p) => { if (gen === layoutGen) loadingText.textContent = `Laying out pages… ${Math.round(p * 100)}%`; },
+      () => gen !== layoutGen
+    );
+    if (!pageHtml || gen !== layoutGen) return false; // superseded by a newer layout
+    if (url) writeLayout(url, book, pageHtml); // in the background
+  }
+
+  if (pageFlip) {
+    try { pageFlip.destroy(); } catch {}
+    pageFlip = null;
+  }
+  let fb = document.getElementById('flipbook');
+  if (!fb) {
+    fb = document.createElement('div');
+    fb.id = 'flipbook';
+    fb.className = 'flipbook';
+    fb.setAttribute('role', 'document');
+    stage.insertBefore(fb, document.getElementById('next-page'));
+  }
+  fb.innerHTML = '';
 
   // Build page DOM nodes + heading-id → flipbook-page-index map for TOC navigation.
   // Cover sits at flipbook index 0, so content page i lives at index i+1.
@@ -1018,6 +1092,9 @@ backBtn.addEventListener('click', () => {
   closePanel();
   setSettingsOpen(false);
   setImmersive(false);
+  layoutGen++;      // cancel a layout still in progress…
+  readerSession++;  // …or one that hasn't started yet
+  hideLoading();
   if (library) renderLibrary(); // refresh progress + "continue reading"
   if (pageFlip) {
     try { pageFlip.destroy(); } catch {}
@@ -1135,9 +1212,19 @@ function renderContents() {
     return;
   }
   const here = currentSectionAnchor();
+  // Keep the list navigable: books with hundreds of section labels (a verse
+  // per heading) show chapters only, then chapters + sections if that fits.
+  const count = (max) => anchorOrder.filter((id) => anchorLabels[id].level <= max).length;
+  const maxLevel = count(3) <= 150 ? 3 : count(2) <= 150 ? 2 : 1;
+  if (maxLevel < 3) {
+    const note = document.createElement('p');
+    note.className = 'panel-hint';
+    note.textContent = `Showing ${maxLevel === 1 ? 'chapters' : 'chapters and main sections'} only — use Search to find anything inside.`;
+    tabContents.appendChild(note);
+  }
   for (const id of anchorOrder) {
     const { text, level } = anchorLabels[id];
-    if (level > 3) continue; // keep the list navigable
+    if (level > maxLevel) continue;
     const btn = entryButton(text, id === here ? 'you are here' : '', () => goToAnchor(id), `lvl-${level}`);
     tabContents.appendChild(btn);
   }

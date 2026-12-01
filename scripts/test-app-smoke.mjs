@@ -462,6 +462,51 @@ test('removing a device book clears its progress, marks and card', async () => {
   assert.equal(JSON.parse(window.localStorage.getItem('lib_marks_v1'))['local-zz'], undefined);
 });
 
+test('async layout gives exactly the same pages as the sync layout', async () => {
+  const html = BOOK.html.repeat(6);
+  window.__h = html;
+  const sync = get('paginateHtmlForBox(window.__h, 300, 200)');
+  const asyncPages = await run('paginateHtmlForBoxAsync(window.__h, 300, 200)');
+  assert.deepEqual(asyncPages, sync);
+});
+
+test('a superseded layout stops and leaves no measuring element behind', async () => {
+  const before = window.document.querySelectorAll('body > .page').length;
+  window.__h = BOOK.html.repeat(80);
+  const out = await run('paginateHtmlForBoxAsync(window.__h, 300, 200, null, () => true)');
+  assert.equal(out, null, 'cancelled layout should return null');
+  assert.equal(window.document.querySelectorAll('body > .page').length, before, 'probe element leaked');
+});
+
+test('contents for a heading-heavy book shows chapters only, with a note', async () => {
+  closeReader();
+  const many = Array.from({ length: 4 }, (_, c) =>
+    `<h1 id="c${c}">Chapter ${c}</h1>` + Array.from({ length: 60 }, (_, v) => `<h2 id="c${c}v${v}">TEXT ${v}</h2><p>Verse ${v}.</p>`).join('')
+  ).join('');
+  window.__many = { id: 'many', title: 'Many', author: 'x', cover: '#000', html: many };
+  await run('openBook(window.__many)');
+  await waitFor(() => get('currentBook') && get('currentBook').id === 'many' && get('anchorOrder').length > 200, 'many-headings book');
+  run("openPanel('contents')");
+  const entries = window.document.querySelectorAll('#tab-contents .panel-entry');
+  assert.equal(entries.length, 4, `expected 4 chapters, got ${entries.length}`);
+  assert.match(window.document.getElementById('tab-contents').textContent, /chapters only/);
+  run('closePanel()');
+});
+
+test('leaving the reader cancels a layout still in progress', async () => {
+  closeReader();
+  window.__slow = { id: 'slow', title: 'Slow', author: 'x', cover: '#000', html: BOOK.html.repeat(400) };
+  const p = run('openBook(window.__slow)');
+  await new Promise((r) => setTimeout(r, 30));
+  window.document.getElementById('back-to-library').click();
+  await p;
+  assert.equal(window.document.getElementById('reader-screen').hidden, true, 'reader reappeared');
+  assert.equal(window.document.getElementById('loading-overlay').hidden, true, 'loader stuck on');
+  // The cancelled layout must not have built pages for the slow book.
+  // (the previous book had no "chapter-one" heading; the slow one does)
+  assert.equal(get('headingIdMap')['chapter-one'], undefined, 'cancelled layout still built the book');
+});
+
 test('logout forgets the in-memory key', async () => {
   window.document.getElementById('logout-btn').click();
   await waitFor(() => get('libraryKey') === null, 'key cleared');
