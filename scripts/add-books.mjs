@@ -128,12 +128,26 @@ if (!fs.existsSync(path.join(PRIVATE_DIR, '.git'))) {
   if (c.status !== 0) throw new Error('could not clone private repo: ' + c.stderr);
 }
 git(PRIVATE_DIR, 'pull', '-q', '--ff-only');
-const SKIP = new Set(['.git', 'node_modules', '.env']);
-fs.cpSync(ROOT, PRIVATE_DIR, {
-  recursive: true,
-  force: true,
-  filter: (src) => !SKIP.has(path.basename(src)) || path.dirname(src) !== ROOT,
-});
+// File-by-file mirror (fs.cpSync trips over some Unicode names on Windows).
+// Only copies files that are new or changed; never copies secrets/deps.
+const SKIP_TOP = new Set(['.git', 'node_modules', '.env']);
+function mirror(srcDir, dstDir, top) {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const ent of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (top && SKIP_TOP.has(ent.name)) continue;
+    const s = path.join(srcDir, ent.name);
+    const d = path.join(dstDir, ent.name);
+    if (ent.isDirectory()) { mirror(s, d, false); continue; }
+    if (!ent.isFile()) continue;
+    const ss = fs.statSync(s);
+    if (fs.existsSync(d)) {
+      const ds = fs.statSync(d);
+      if (ds.size === ss.size && ds.mtimeMs >= ss.mtimeMs) continue;
+    }
+    fs.copyFileSync(s, d);
+  }
+}
+mirror(ROOT, PRIVATE_DIR, true);
 git(PRIVATE_DIR, 'add', '-A');
 git(PRIVATE_DIR, 'add', '-f', 'source', '_ledger', 'docs', 'Transcripts', 'Books Pdf', 'SESSION_LOG.md', 'test-screenshots');
 if (git(PRIVATE_DIR, 'ls-files', '.env').stdout.trim()) throw new Error('refusing: .env is tracked in private repo');
