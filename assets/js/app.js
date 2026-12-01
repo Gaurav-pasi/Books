@@ -841,11 +841,28 @@ function isSpread(stage) {
 // library key like everything else stored, so no plain text sits on disk.
 // ------------------------------------------------------------
 const LAYOUT_CACHE = 'library-layout-v1';
-const LAYOUT_VERSION = 1;      // bump when paginate.js output changes
+const LAYOUT_VERSION = 2;      // bump when paginate.js output changes
 const LAYOUT_MIN_CHARS = 150000;
 const LAYOUT_KEEP = 8;         // most recent books kept
 let layoutGen = 0;
 let readerSession = 0;
+
+// Pages are measured with the real reading fonts. Measuring while a web font
+// is still loading uses the fallback font's metrics, and when the real font
+// arrives the text no longer fits — lines get cut off at the page bottom.
+let fontsLoaded = null;
+function readingFontsReady() {
+  if (!fontsLoaded) {
+    const faces = ['400 1em "Crimson Text"', 'italic 400 1em "Crimson Text"', '700 1em "Crimson Text"',
+      '600 1em "Cinzel"', '700 1em "Cinzel"'];
+    const load = document.fonts && document.fonts.load
+      ? Promise.all(faces.map((f) => document.fonts.load(f).catch(() => null)))
+      : Promise.resolve();
+    // Never wait forever (offline with an uncached font): fall back after 3 s.
+    fontsLoaded = Promise.race([load, new Promise((r) => setTimeout(r, 3000))]);
+  }
+  return fontsLoaded;
+}
 
 function layoutCacheable(book) {
   return !!libraryKey && 'caches' in window && (book.html || '').length >= LAYOUT_MIN_CHARS;
@@ -875,7 +892,11 @@ async function writeLayout(url, book, pages) {
   try {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ct = await subtle.encrypt({ name: 'AES-GCM', iv }, libraryKey, new TextEncoder().encode(JSON.stringify(pages)));
-    const b64 = (u8) => btoa(Array.from(u8, (c) => String.fromCharCode(c)).join(''));
+    const b64 = (u8) => {
+      let s = '';
+      for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+      return btoa(s);
+    };
     const cache = await caches.open(LAYOUT_CACHE);
     const prefix = new URL(`__layout/${encodeURIComponent(book.id)}/`, location.href).href;
     const keys = await cache.keys();
@@ -898,6 +919,8 @@ async function initFlipbook(book, restoreTo) {
     throw new Error('Page-flip library failed to load (assets/vendor/page-flip.browser.js)');
   }
   const gen = ++layoutGen;
+  await readingFontsReady();
+  if (gen !== layoutGen) return false;
   const stage = document.querySelector('.flipbook-stage');
   const { pageW, pageH } = computePageSize(stage);
   // Type and margins scale with the page, so a big full-screen page gets
