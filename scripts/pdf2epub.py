@@ -40,20 +40,164 @@ def page_texts(pdf: Path, n_pages: int):
 
 
 def outline(reader):
+    """Chapter starts from the PDF bookmarks. When a book bookmarks every
+    verse or sub-section (hundreds of entries), keep only the top level."""
     items = []
 
-    def walk(o):
+    def walk(o, depth):
         for it in o:
             if isinstance(it, list):
-                walk(it)
+                walk(it, depth + 1)
                 continue
             try:
-                items.append((reader.get_destination_page_number(it), it.title.strip()))
+                items.append((reader.get_destination_page_number(it), it.title.strip(), depth))
             except Exception:
                 pass
-    walk(reader.outline)
-    items.sort()
-    return items
+    try:
+        walk(reader.outline, 0)
+    except Exception:
+        return []
+    items.sort(key=lambda x: (x[0], x[2]))
+    if len(items) > 60:
+        top = [x for x in items if x[2] == 0]
+        if 3 <= len(top) <= 60:
+            items = top
+    # Several bookmarks on one page: keep the first (outermost) one.
+    out, seen = [], set()
+    for page, title, _ in items:
+        if page in seen or not title:
+            continue
+        seen.add(page)
+        out.append((page, title))
+    return out
+
+
+JUNK_TITLE = re.compile(r"microsoft word|\.docx?\b|\.pdf\b|naslovi|untitled|^\s*$", re.I)
+JUNK_SUFFIX = re.compile(r"\s*[-–|]\s*(pdfdrive(\.com)?|z-?lib(rary)?|1lib|oceanofpdf(\.com)?)\s*$", re.I)
+
+
+def pick_title(meta_title: str, hint: str, stem: str) -> str:
+    meta_title = JUNK_SUFFIX.sub("", (meta_title or "").strip())
+    sane = bool(meta_title) and not JUNK_TITLE.search(meta_title)
+    if hint:
+        # Prefer the PDF's own title when it's the same book (it usually
+        # carries the subtitle); otherwise trust the file name.
+        if sane and meta_title.lower().startswith(hint.lower()[:15]):
+            return meta_title
+        return hint
+    return meta_title if sane else stem
+
+
+NUM_WORDS = ("one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
+             "fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|twenty[- ]\\w+|thirty")
+CHAPTER_LINE = re.compile(rf"^(chapter|part|step|lesson|law)\s+(\d+|[ivxlc]+|{NUM_WORDS})\b.{{0,70}}$", re.I)
+
+
+def strip_running_heads(pages: list[str]) -> list[str]:
+    """Remove page headers/footers: short lines that recur at the top or
+    bottom of many pages ("Chapter One: Lesson 1", "THE SECRET  23")."""
+    exact = lambda s: re.sub(r"\s+", " ", s.strip().lower())
+    shape = lambda s: re.sub(r"\d+", "#", exact(s))
+    split = [[l for l in p.split("\n") if l.strip()] for p in pages]
+    exact_counts: dict[str, int] = {}
+    numbered: dict[str, list[int]] = {}   # shape -> [number - page index]
+    for pi, ls in enumerate(split):
+        for l in set(ls[:2] + ls[-2:]):
+            if len(l) >= 90:
+                continue
+            exact_counts[exact(l)] = exact_counts.get(exact(l), 0) + 1
+            nums = re.findall(r"\d+", l)
+            if len(nums) == 1:
+                numbered.setdefault(shape(l), []).append(int(nums[0]) - pi)
+    need = max(4, len(pages) // 25)
+    # Two+ words: single-word labels ("PURPORT", "TEXT") are section markers
+    # that happen to land at the top of pages, not running headers.
+    heads_exact = {k for k, c in exact_counts.items()
+                   if c >= need and re.search(r"[a-z]", k) and len(k.split()) >= 2}
+    # A line whose only number moves in step with the page ("SAPIENS 214")
+    # is a running header with a page number; verse labels ("TEXT 12") are not.
+    heads_shape = set()
+    for k, offs in numbered.items():
+        if len(offs) >= need and re.search(r"[a-z]", k):
+            top = max(set(offs), key=offs.count)
+            if sum(1 for o in offs if abs(o - top) <= 1) >= 0.6 * len(offs):
+                heads_shape.add(k)
+    out = []
+    for ls in split:
+        keep = [l for i, l in enumerate(ls)
+                if not ((i < 2 or i >= len(ls) - 2) and (exact(l) in heads_exact or shape(l) in heads_shape))]
+        out.append("\n".join(keep))
+    return out
+
+
+TOC_LINE = re.compile(r"^\s*(?:chapter\s+)?\d{1,2}[.:)]?\s+(.{3,90}?)\s*(?:\.{2,}|…|\s{2,})\s*\d{1,4}\s*$", re.I)
+
+
+def split_by_toc_titles(lines: list[str], book_title: str):
+    """For PDFs whose printed contents page lists 'N. Title ... page': start a
+    chapter wherever one of those titles appears on its own line later on."""
+    norm = lambda s: re.sub(r"\W+", " ", s).strip().lower()
+    titles, last_toc = {}, -1
+    for i, l in enumerate(lines[:800]):
+        m = TOC_LINE.match(l)
+        if m:
+            titles.setdefault(norm(m.group(1)), m.group(1).strip())
+            last_toc = i
+    if len(titles) < 3:
+        return None
+    chunks = [[book_title, lines[: last_toc + 1]]]
+    for l in lines[last_toc + 1:]:
+        k = norm(l)
+        if k in titles and len(l) < 100:
+            chunks.append([titles.pop(k), []])
+        else:
+            chunks[-1][1].append(l)
+    return chunks if len(chunks) >= 4 else None
+
+
+def page_lines(pages: list[str]) -> list[str]:
+    lines: list[str] = []
+    for pg in pages:
+        pl = [l.strip() for l in pg.split("\n") if l.strip()]
+        pl = [l for l in pl if not re.fullmatch(r"\d{1,4}", l)]  # bare page numbers
+        if pl and lines and not lines[-1].endswith(TERMINAL) and pl[0][:1].islower():
+            lines[-1] = lines[-1] + " " + pl.pop(0)  # paragraph split by the page break
+        lines.extend(pl)
+    return lines
+
+
+def split_by_chapter_lines(lines: list[str], book_title: str):
+    """For PDFs without bookmarks: start a chapter at each 'Chapter 3' /
+    'CHAPTER THREE' line. Tiny chunks (a printed table of contents) are merged
+    back into the chunk before them."""
+    chunks = [[book_title, []]]
+    seen = set()
+    i = 0
+    while i < len(lines):
+        l = lines[i]
+        # Key on "chapter three" so a repeated chapter number is not a new chapter.
+        key = " ".join(re.sub(r"\W+", " ", l).strip().lower().split()[:2])
+        is_title = CHAPTER_LINE.match(l) and not l.rstrip().endswith((".", ",", ";")) and "," not in l[:20]
+        if is_title and key not in seen:
+            seen.add(key)
+            title = l
+            nxt = lines[i + 1] if i + 1 < len(lines) else ""
+            # "CHAPTER 3" on its own line, real title on the next one.
+            if len(l) < 20 and nxt and len(nxt) < 70 and not nxt.endswith(TERMINAL[:3]):
+                title = f"{l}: {nxt}"
+                i += 1
+            chunks.append([title, []])
+        else:
+            chunks[-1][1].append(l)
+        i += 1
+    merged = []
+    for title, body in chunks:
+        words = sum(len(x.split()) for x in body)
+        if merged and words < 120:
+            merged[-1][1].extend([title] + body)
+        else:
+            merged.append([title, body])
+    return merged
 
 
 def is_heading(line: str) -> bool:
@@ -63,14 +207,8 @@ def is_heading(line: str) -> bool:
     return 2 < len(s) < 60 and s.upper() == s and any(c.isalpha() for c in s) and not s.endswith(TERMINAL[:3])
 
 
-def build_chapter(title: str, pages: list[str]) -> str:
-    lines: list[str] = []
-    for pg in pages:
-        pl = [l.strip() for l in pg.split("\n") if l.strip()]
-        pl = [l for l in pl if not re.fullmatch(r"\d{1,4}", l)]  # bare page numbers
-        if pl and lines and not lines[-1].endswith(TERMINAL) and pl[0][:1].islower():
-            lines[-1] = lines[-1] + " " + pl.pop(0)  # paragraph split by the page break
-        lines.extend(pl)
+def build_chapter(title: str, pages: list[str] | None = None, lines: list[str] | None = None) -> str:
+    lines = list(lines) if lines is not None else page_lines(pages or [])
 
     # Drop the chapter's own printed title lines (already used as <h1>).
     tnorm = re.sub(r"\W+", " ", title).lower()
@@ -93,17 +231,23 @@ def xhtml(title: str, body: str) -> str:
 
 
 def main():
-    pdf = Path(sys.argv[1])
-    out = Path(sys.argv[2]) if len(sys.argv) > 2 else pdf.with_suffix(".epub")
+    import argparse
+    ap = argparse.ArgumentParser()
+    ap.add_argument("pdf")
+    ap.add_argument("out", nargs="?")
+    ap.add_argument("--title", default="", help="title hint (e.g. from the file name)")
+    ap.add_argument("--author", default="")
+    a = ap.parse_args()
+    pdf = Path(a.pdf)
+    out = Path(a.out) if a.out else pdf.with_suffix(".epub")
     reader = pypdf.PdfReader(str(pdf))
     meta = reader.metadata or {}
-    book_title = str(meta.get("/Title") or pdf.stem)
-    author = str(meta.get("/Author") or "Unknown")
+    book_title = pick_title(str(meta.get("/Title") or ""), a.title.strip(), pdf.stem)
+    meta_author = str(meta.get("/Author") or "").strip()
+    author = a.author.strip() or (meta_author if meta_author and not JUNK_TITLE.search(meta_author) else "Unknown")
     n = len(reader.pages)
-    texts = page_texts(pdf, n)
+    texts = strip_running_heads(page_texts(pdf, n))
     marks = outline(reader)
-    if not marks:
-        marks = [(0, book_title)]
 
     chapters = []
     for i, (start, title) in enumerate(marks):
@@ -114,6 +258,16 @@ def main():
         if body.count("<p>") == 0 and body.count("<h2>") == 0:
             continue
         chapters.append((title, body))
+
+    # No usable bookmarks: find chapters from "Chapter N" lines in the text.
+    if len(chapters) <= 1:
+        first = marks[0][0] if marks else 0
+        all_lines = page_lines(texts[first:])
+        chunks = split_by_chapter_lines(all_lines, book_title)
+        if len(chunks) <= 2:
+            chunks = split_by_toc_titles(all_lines, book_title) or chunks
+        chapters = [(t, build_chapter(t, lines=b)) for t, b in chunks
+                    if any(x.strip() for x in b)]
 
     book_id = f"urn:uuid:{uuid.uuid5(uuid.NAMESPACE_URL, book_title + author)}"
     with zipfile.ZipFile(out, "w") as z:

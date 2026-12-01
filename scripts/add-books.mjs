@@ -46,10 +46,22 @@ function cleanStem(file) {
   return path.basename(file, path.extname(file))
     .replace(/_?OceanofPDF[._]com_?/gi, '')
     .replace(/\(Z-Library\)( \(\d+\))?/gi, '')
+    .replace(/\bz[ _]?library[ _]sk,?|\b1lib\b/gi, '')
     .replace(/@\w+/g, '')
     .replace(/[_]+/g, ' ')
     .replace(/\s+/g, ' ')
+    .replace(/[\s,]+$/, '')
     .trim();
+}
+
+// "Atomic Habits (James Clear)" -> title + author hints for the converter.
+// "(ENGLISH)" and similar are language tags, not authors.
+function hintsFromStem(stem) {
+  const m = stem.match(/^(.*?)\s*\(([^)]+)\)/);
+  if (!m) return { title: '', author: '' };
+  const author = m[2].replace(/[,\s]+$/, '').trim();
+  const isLang = /^(english|hindi|en|hi|translated|unabridged)$/i.test(author);
+  return { title: m[1].trim(), author: isLang ? '' : author };
 }
 
 function expand(p) {
@@ -77,7 +89,11 @@ for (const file of inputs.flatMap(expand)) {
     continue;
   }
   console.log(`📄 Converting ${path.basename(file)} …`);
-  const r = run('python', [path.join(ROOT, 'scripts', 'pdf2epub.py'), file, out], {
+  const hint = hintsFromStem(cleanStem(file));
+  const pyArgs = [path.join(ROOT, 'scripts', 'pdf2epub.py'), file, out];
+  if (hint.title) pyArgs.push('--title', hint.title);
+  if (hint.author) pyArgs.push('--author', hint.author);
+  const r = run('python', pyArgs, {
     capture: true, allowFail: true, env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
   });
   if (r.status !== 0) {
