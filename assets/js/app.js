@@ -1588,8 +1588,9 @@ document.addEventListener('keydown', (e) => {
 // Reflow page-flip on resize / orientation / full-screen changes
 let resizeTimer;
 function scheduleRelayout() {
+  // The PDF view has its own layout (and may be open with no text pageFlip).
+  if (hasPdfView() && isPdfMode()) { pdfRelayout(); return; }
   if (!pageFlip || !currentBook) return;
-  if (hasPdfView() && isPdfMode()) return; // the PDF view re-fits itself
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => repaginate(currentAnchorState()), 250);
 }

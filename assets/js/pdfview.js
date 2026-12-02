@@ -477,8 +477,10 @@ function pdfZoom(delta) {
 }
 document.getElementById('pdf-zoom-in').addEventListener('click', () => pdfZoom(1));
 document.getElementById('pdf-zoom-out').addEventListener('click', () => pdfZoom(-1));
+// Re-fit to the space available: window resize, rotation, and the reader's
+// full-screen mode (which hides the bars without resizing the window).
 let pdfResizeTimer;
-window.addEventListener('resize', () => {
+function pdfRelayout() {
   if (!pdf) return;
   clearTimeout(pdfResizeTimer);
   pdfResizeTimer = setTimeout(() => {
@@ -487,4 +489,5 @@ window.addEventListener('resize', () => {
     if (pdf.layout === 'book') buildLayout(keep);
     else { layoutScroll(); pdf.current = 0; scrollToPage(keep); }
   }, 200);
-});
+}
+window.addEventListener('resize', pdfRelayout);
