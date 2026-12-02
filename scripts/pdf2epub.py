@@ -164,13 +164,21 @@ def split_by_toc_titles(lines: list[str], book_title: str):
 
 
 def page_lines(pages: list[str]) -> list[str]:
+    """One entry per paragraph. A line that doesn't end a sentence followed by
+    one starting in lower case is the same paragraph, whether the PDF broke it
+    at a page end or just wrapped it mid-page."""
     lines: list[str] = []
     for pg in pages:
-        pl = [l.strip() for l in pg.split("\n") if l.strip()]
-        pl = [l for l in pl if not re.fullmatch(r"\d{1,4}", l)]  # bare page numbers
-        if pl and lines and not lines[-1].endswith(TERMINAL) and pl[0][:1].islower():
-            lines[-1] = lines[-1] + " " + pl.pop(0)  # paragraph split by the page break
-        lines.extend(pl)
+        for l in pg.split("\n"):
+            l = l.strip()
+            if not l or re.fullmatch(r"\d{1,4}", l):  # blank / bare page number
+                continue
+            if lines and not lines[-1].endswith(TERMINAL) and l[:1].islower():
+                prev = lines[-1]
+                # "end-" + "ing" -> "ending" (hyphenated at a line break)
+                lines[-1] = prev[:-1] + l if prev.endswith("-") and prev[-2:-1].isalpha() else prev + " " + l
+            else:
+                lines.append(l)
     return lines
 
 

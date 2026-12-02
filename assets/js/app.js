@@ -242,6 +242,7 @@ const toastEl = $('toast');
 const continueEl = $('continue-reading');
 const deviceGrid = $('device-grid');
 const fullGrid = $('full-grid');
+const extraShelves = $('extra-shelves');
 const fullShelf = $('full-shelf');
 const deviceEmpty = $('device-empty');
 const deviceShelf = $('device-shelf');
@@ -290,6 +291,8 @@ if (!LINE_HEIGHTS[prefs.lineHeight]) prefs.lineHeight = 'normal';
 function applyPageTheme() {
   const theme = prefs.pageTheme;
   document.documentElement.setAttribute('data-page-theme', theme);
+  const themeMeta = document.querySelector('meta[name="theme-color"]');
+  if (themeMeta) themeMeta.content = theme === 'night' ? '#121314' : '#f6f5f1';
   if (themeBtn) themeBtn.textContent = theme === 'night' ? '☀ Day page' : '🌙 Night page';
   document.querySelectorAll('.swatch').forEach((b) =>
     b.setAttribute('aria-checked', String(b.dataset.theme === theme))
@@ -593,10 +596,37 @@ function renderLibrary() {
   bookGrid.innerHTML = '';
   const fullBooks = library.books.filter((b) => b.kind === 'full');
   for (const book of library.books) if (book.kind !== 'full') bookGrid.appendChild(bookCard(book));
+  // Full books go on the shelf named in their metadata ("Full books" by
+  // default); any other name ("Interview prep") gets its own shelf.
+  const shelves = new Map();
+  for (const book of fullBooks) {
+    const name = book.shelf || 'Full books';
+    if (!shelves.has(name)) shelves.set(name, []);
+    shelves.get(name).push(book);
+  }
   if (fullGrid) {
     fullGrid.innerHTML = '';
-    for (const book of fullBooks) fullGrid.appendChild(bookCard(book));
-    fullShelf.hidden = fullBooks.length === 0;
+    for (const book of shelves.get('Full books') || []) fullGrid.appendChild(bookCard(book));
+    fullShelf.hidden = !shelves.has('Full books');
+  }
+  if (extraShelves) {
+    extraShelves.innerHTML = '';
+    let i = 0;
+    for (const [name, books] of shelves) {
+      if (name === 'Full books') continue;
+      const sec = document.createElement('section');
+      sec.className = 'full-shelf';
+      const h = document.createElement('h2');
+      h.className = 'shelf-title';
+      h.id = `extra-shelf-${i++}`;
+      h.textContent = name;
+      const grid = document.createElement('div');
+      grid.className = 'book-grid';
+      grid.setAttribute('aria-labelledby', h.id);
+      for (const book of books) grid.appendChild(bookCard(book));
+      sec.append(h, grid);
+      extraShelves.appendChild(sec);
+    }
   }
   if (deviceGrid) {
     deviceGrid.innerHTML = '';
@@ -744,11 +774,24 @@ function openBook(book) {
   return promise;
 }
 
+const hasPdfView = () => typeof enterPdfMode === 'function';
+
 async function openBookNow(book) {
-  if (!(await ensureBookHtml(book))) return;
+  // Reopen in the view used last time; the PDF view doesn't need the text.
+  const wantPdf = hasPdfView() && pdfRemembered(book) && !!libraryKey;
+  if (!wantPdf && !(await ensureBookHtml(book))) return;
+  if (hasPdfView()) exitPdfMode(true);
   currentBook = book;
   readerTitle.textContent = book.title;
   showScreen('reader');
+  if (hasPdfView()) updatePdfButton(book);
+  if (wantPdf) {
+    if (pageFlip) { try { pageFlip.destroy(); } catch {} pageFlip = null; }
+    if (await enterPdfMode(book)) return;
+    // PDF unavailable (offline, not downloaded yet): fall back to the text.
+    if (!(await ensureBookHtml(book))) { showScreen('library'); return; }
+    updatePdfButton(book);
+  }
   // Layout can take a moment on a large book: show the loader and let it paint.
   const session = readerSession;
   showLoading('Laying out pages…');
@@ -841,7 +884,7 @@ function isSpread(stage) {
 // library key like everything else stored, so no plain text sits on disk.
 // ------------------------------------------------------------
 const LAYOUT_CACHE = 'library-layout-v1';
-const LAYOUT_VERSION = 2;      // bump when paginate.js output changes
+const LAYOUT_VERSION = 3;      // bump when paginate.js output changes
 const LAYOUT_MIN_CHARS = 150000;
 const LAYOUT_KEEP = 8;         // most recent books kept
 let layoutGen = 0;
@@ -1117,6 +1160,7 @@ backBtn.addEventListener('click', () => {
   setImmersive(false);
   layoutGen++;      // cancel a layout still in progress…
   readerSession++;  // …or one that hasn't started yet
+  if (hasPdfView()) exitPdfMode(true);
   hideLoading();
   if (library) renderLibrary(); // refresh progress + "continue reading"
   if (pageFlip) {
@@ -1185,6 +1229,8 @@ function openPanel(tab) {
   if (!currentBook) return;
   sidePanel.hidden = false;
   panelBackdrop.hidden = false;
+  // The PDF view only has Contents (the PDF's own bookmarks).
+  if (hasPdfView() && isPdfMode()) tab = 'contents';
   if (tab) selectTab(tab);
   else renderActiveTab();
 }
@@ -1230,6 +1276,10 @@ function entryButton(label, sub, onClick, extraClass) {
 
 function renderContents() {
   tabContents.innerHTML = '';
+  if (hasPdfView() && isPdfMode()) {
+    renderPdfContents(tabContents);
+    return;
+  }
   if (anchorOrder.length === 0) {
     tabContents.innerHTML = '<p class="panel-empty">No headings found in this book.</p>';
     return;
@@ -1501,6 +1551,7 @@ fontSmaller.addEventListener('click', () => changeFontStep(-1));
 fontLarger.addEventListener('click', () => changeFontStep(1));
 
 pageSlider.addEventListener('input', (e) => {
+  if (hasPdfView() && isPdfMode()) { pdfGoToPage(parseInt(e.target.value, 10) + 1); return; }
   if (!pageFlip) return;
   const target = parseInt(e.target.value, 10);
   pageFlip.flip(target);
@@ -1523,6 +1574,13 @@ document.addEventListener('keydown', (e) => {
   if (plain && k === 'f') { e.preventDefault(); setImmersive(!immersive); return; }
   if (plain && k === 'b') { e.preventDefault(); bookmarkBtn.click(); return; }
   if (plain && k === 'c') { e.preventDefault(); openPanel('contents'); return; }
+  if (plain && k === 'p' && hasPdfView() && currentBook && currentBook.pdf) { e.preventDefault(); togglePdfMode(); return; }
+  if (hasPdfView() && isPdfMode()) {
+    // In the PDF view, ←/→ (and PageUp/PageDown) move a whole page; ↑/↓ scroll.
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); pdfStep(-1); }
+    else if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); pdfStep(1); }
+    return;
+  }
   if (e.key === 'ArrowLeft') { e.preventDefault(); pageFlip && pageFlip.flipPrev(); }
   else if (e.key === 'ArrowRight') { e.preventDefault(); pageFlip && pageFlip.flipNext(); }
 });
@@ -1531,6 +1589,7 @@ document.addEventListener('keydown', (e) => {
 let resizeTimer;
 function scheduleRelayout() {
   if (!pageFlip || !currentBook) return;
+  if (hasPdfView() && isPdfMode()) return; // the PDF view re-fits itself
   clearTimeout(resizeTimer);
   resizeTimer = setTimeout(() => repaginate(currentAnchorState()), 250);
 }

@@ -49,6 +49,12 @@ check("tiny book untouched", c.strip_running_heads(short) == short)
 # --- paragraph joining across pages -------------------------------------
 lines = c.page_lines(["First paragraph ends without a stop and", "continues here on the next page.", "12"])
 check("split paragraph rejoined", lines == ["First paragraph ends without a stop and continues here on the next page."], lines)
+lines = c.page_lines(["first marketing director of Just Eat UK, and the number 3 hire on the\nsenior management team, I have been asked."])
+check("line wrapped mid-page rejoined", lines == ["first marketing director of Just Eat UK, and the number 3 hire on the senior management team, I have been asked."], lines)
+lines = c.page_lines(["a word that ends in a hy-\nphen is rejoined."])
+check("hyphenated line break rejoined", lines == ["a word that ends in a hyphen is rejoined."], lines)
+lines = c.page_lines(["CHAPTER ONE\nThe start of it."])
+check("heading not glued to the next line", len(lines) == 2, lines)
 lines = c.page_lines(["A full sentence.", "New paragraph."])
 check("separate paragraphs kept apart", len(lines) == 2)
 

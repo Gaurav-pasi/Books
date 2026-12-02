@@ -123,6 +123,69 @@ function* paginateSteps(html, contentW, contentH) {
     return result.length > 0 ? result : [node];
   };
 
+  // Fill the rest of the current page with the start of `node` (whole
+  // sentences, or whole list items) and return [firstPart, remainder].
+  // This is what a printed book does — a paragraph continues onto the next
+  // page instead of leaving the bottom of this one blank.
+  // Returns null when not even one sentence/item fits.
+  const fillSplit = (node) => {
+    const tag = node.tagName;
+    const remaining = () => probe.scrollHeight <= contentH;
+    const measureWith = (part) => {
+      const tBuf = buffer.cloneNode(true);
+      tBuf.appendChild(part.cloneNode(true));
+      probe.replaceChildren(...Array.from(tBuf.childNodes));
+      return remaining();
+    };
+
+    if (tag === 'UL' || tag === 'OL') {
+      const items = Array.from(node.children);
+      if (items.length < 2) return null;
+      const isOl = tag === 'OL';
+      const base = isOl ? parseInt(node.getAttribute('start') || '1', 10) : 1;
+      const first = node.cloneNode(false);
+      let n = 0;
+      for (const it of items) {
+        first.appendChild(it.cloneNode(true));
+        if (!measureWith(first)) { first.removeChild(first.lastChild); break; }
+        n++;
+      }
+      if (n === 0 || n === items.length) return null;
+      const rest = node.cloneNode(false);
+      rest.removeAttribute('id');
+      if (isOl) rest.setAttribute('start', String(base + n));
+      for (const it of items.slice(n)) rest.appendChild(it.cloneNode(true));
+      return [first, rest];
+    }
+
+    if (tag !== 'P' && tag !== 'BLOCKQUOTE') return null;
+    if (node.querySelector && node.querySelector('p, ul, ol, table, pre')) return null;
+    const atoms = [];
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === 3) {
+        const pieces = child.textContent.match(/[^.!?]+[.!?]+["'”’)]*\s*|[^.!?]+$/g) || [child.textContent];
+        for (const p of pieces) if (p) atoms.push(document.createTextNode(p));
+      } else {
+        atoms.push(child.cloneNode(true));
+      }
+    }
+    if (atoms.length < 2) return null;
+    const first = node.cloneNode(false);
+    let n = 0;
+    for (const a of atoms) {
+      first.appendChild(a.cloneNode(true));
+      if (!measureWith(first)) { first.removeChild(first.lastChild); break; }
+      n++;
+    }
+    // Need at least one whole sentence here and something left for next page.
+    if (n === 0 || n === atoms.length || !(first.textContent || '').trim()) return null;
+    const rest = node.cloneNode(false);
+    rest.removeAttribute('id');
+    for (const a of atoms.slice(n)) rest.appendChild(a.cloneNode(true));
+    if (!(rest.textContent || '').trim()) return null;
+    return [first, rest];
+  };
+
   // Whether the last element in buffer is one we don't want orphaned at the
   // end of a page (real heading, or a short bold-only lead-in like
   // "**The Bigger Diagnosis:**" which is structurally <p><strong>…</strong></p>).
@@ -142,14 +205,6 @@ function* paginateSteps(html, contentW, contentH) {
   // half-empty section-break pages.
   const isChapterHeading = (el) => el && el.nodeType === 1 && el.tagName === 'H1';
 
-  // Test if [orphan + nextBlock] fit together on a fresh empty page.
-  const orphanPlusFits = (orphanEl, nextEl) => {
-    const test = document.createElement('div');
-    test.appendChild(orphanEl.cloneNode(true));
-    test.appendChild(nextEl.cloneNode(true));
-    probe.replaceChildren(...Array.from(test.cloneNode(true).childNodes));
-    return probe.scrollHeight <= contentH;
-  };
 
   try {
   let done = 0;
@@ -187,21 +242,35 @@ function* paginateSteps(html, contentW, contentH) {
 
     if (tryAdd(cloned)) continue;
 
+    // Doesn't fit whole: continue it across the page break, filling this page.
+    let current = cloned;
+    if (buffer.children.length > 0) {
+      const split = fillSplit(cloned);
+      if (split) {
+        buffer.appendChild(split[0]);
+        flushPage();
+        current = split[1];
+        if (tryAdd(current)) continue;
+      }
+    }
+
     // Block doesn't fit on current page. If buffer ends with an orphan
     // candidate (heading / lead-in) AND moving it together with the next
     // block would actually fit on a fresh page, demote the orphan. Otherwise
     // leave it where it is — orphan-with-content beats orphan-on-empty-page.
     let pendingOrphan = null;
     const lastEl = buffer.lastElementChild;
-    if (isOrphanCandidate(lastEl) && orphanPlusFits(lastEl, cloned)) {
+    // (Long blocks now continue across pages, so the heading can always move
+    // down with its text, as long as it isn't the only thing on this page.)
+    if (buffer.children.length > 1 && isOrphanCandidate(lastEl)) {
       pendingOrphan = buffer.removeChild(lastEl);
     }
     flushPage();
     if (pendingOrphan) buffer.appendChild(pendingOrphan);
-    if (tryAdd(cloned)) continue;
+    if (tryAdd(current)) continue;
 
     // Block alone still exceeds an empty page — split it.
-    const parts = splitBlock(block);
+    const parts = splitBlock(current);
     for (const part of parts) {
       const partClone = part.cloneNode(true);
       if (!tryAdd(partClone)) {

@@ -19,17 +19,24 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
+import { makeEpub } from './lib-epub.mjs';
+
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EPUB_DIR = path.join(ROOT, 'source', 'epub');
+const PDF_DIR = path.join(ROOT, 'source', 'pdf');
+const META_PATH = path.join(ROOT, 'source', 'epub-meta.json');
 const PRIVATE_DIR = path.join(ROOT, '..', 'Books-source');
 const PRIVATE_URL = 'https://github.com/Gaurav-pasi/Books-source.git';
 const CO_AUTHOR = '\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>';
 
 const args = process.argv.slice(2);
-const flags = new Set(args.filter((a) => a.startsWith('--')));
+const flags = new Set(args.filter((a) => a.startsWith('--')).map((a) => a.split('=')[0]));
+const flagValue = (name) => { const a = args.find((x) => x.startsWith(`${name}=`)); return a ? a.slice(name.length + 1) : ''; };
 const inputs = args.filter((a) => !a.startsWith('--'));
 const push = !flags.has('--no-push');
 const force = flags.has('--force');
+const shelf = flagValue('--shelf');      // e.g. --shelf="Interview prep"
+const author = flagValue('--author');    // default author for .html inputs
 
 function run(cmd, cmdArgs, opts = {}) {
   const r = spawnSync(cmd, cmdArgs, { cwd: ROOT, stdio: opts.capture ? 'pipe' : 'inherit', encoding: 'utf8', ...opts });
@@ -68,10 +75,15 @@ function expand(p) {
   const abs = path.resolve(p);
   if (!fs.existsSync(abs)) { console.warn(`⚠ Not found: ${p}`); return []; }
   if (fs.statSync(abs).isDirectory()) {
-    return fs.readdirSync(abs).filter((f) => /\.(pdf|epub)$/i.test(f)).map((f) => path.join(abs, f));
+    return fs.readdirSync(abs).filter((f) => /\.(pdf|epub|html?)$/i.test(f)).map((f) => path.join(abs, f));
   }
-  if (!/\.(pdf|epub)$/i.test(abs)) { console.warn(`⚠ Skipping ${path.basename(abs)}: only .pdf and .epub files can be added`); return []; }
+  if (!/\.(pdf|epub|html?)$/i.test(abs)) { console.warn(`⚠ Skipping ${path.basename(abs)}: only .pdf, .epub and .html files can be added`); return []; }
   return [abs];
+}
+
+const meta = fs.existsSync(META_PATH) ? JSON.parse(fs.readFileSync(META_PATH, 'utf8')) : {};
+function setMeta(epubName, patch) {
+  meta[epubName] = { ...(meta[epubName] || {}), ...patch };
 }
 
 // Below this many words a "book" is almost certainly a scanned PDF (images of
@@ -79,14 +91,39 @@ function expand(p) {
 const MIN_WORDS = 1500;
 
 fs.mkdirSync(EPUB_DIR, { recursive: true });
+fs.mkdirSync(PDF_DIR, { recursive: true });
 const added = [];
 const flagged = [];
-for (const file of inputs.flatMap(expand)) {
-  const out = path.join(EPUB_DIR, `${cleanStem(file)}.epub`);
+const files = inputs.flatMap(expand);
+// "Guide.html" + "Guide.pdf": the HTML gives the clean reflowed text, the
+// PDF is kept only as the "Original PDF" view.
+const htmlStems = new Set(files.filter((f) => /\.html?$/i.test(f)).map((f) => cleanStem(f)));
+for (const file of files) {
+  const stem = cleanStem(file);
+  const out = path.join(EPUB_DIR, `${stem}.epub`);
+  const epubName = path.basename(out);
+  if (shelf) setMeta(epubName, { shelf });
   if (/\.epub$/i.test(file)) {
     fs.copyFileSync(file, out);
-    added.push(path.basename(out));
+    added.push(epubName);
     console.log(`📗 ${path.basename(file)} → source/epub/`);
+    continue;
+  }
+  if (/\.html?$/i.test(file)) {
+    const src = fs.readFileSync(file, 'utf8');
+    const rawTitle = (src.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || stem;
+    // <title> text is HTML-encoded ("&amp;"); makeEpub encodes it again.
+    const title = rawTitle.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&');
+    fs.writeFileSync(out, makeEpub({ title: title.replace(/\s+/g, ' ').trim(), author: author || 'Unknown', html: src }));
+    added.push(epubName);
+    console.log(`🌐 ${path.basename(file)} → source/epub/${epubName}`);
+    continue;
+  }
+  // PDF: always keep the original for the "Original PDF" view.
+  fs.copyFileSync(file, path.join(PDF_DIR, `${stem}.pdf`));
+  if (htmlStems.has(stem)) {
+    console.log(`📎 ${path.basename(file)} kept as the original PDF for ${stem}`);
     continue;
   }
   if (fs.existsSync(out) && !force) {
@@ -127,6 +164,8 @@ for (const file of inputs.flatMap(expand)) {
   }
   added.push(path.basename(out));
 }
+
+if (Object.keys(meta).length) fs.writeFileSync(META_PATH, JSON.stringify(meta, null, 2) + '\n');
 
 console.log('\n🔒 Rebuilding encrypted library…');
 run('node', ['scripts/encrypt.mjs']);

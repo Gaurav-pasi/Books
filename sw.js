@@ -14,7 +14,7 @@
  * and is never touched here.
  */
 
-const SHELL_CACHE = 'library-shell-v11';
+const SHELL_CACHE = 'library-shell-v12';
 const DATA_CACHE = 'library-data-v1';
 
 const SHELL_ASSETS = [
@@ -24,10 +24,12 @@ const SHELL_ASSETS = [
   'favicon.svg',
   'assets/css/style.css',
   'assets/css/redesign.css',
+  'assets/css/theme-light.css',
   'assets/css/fonts.css',
   'assets/js/app.js',
   'assets/js/paginate.js',
   'assets/js/epub.js',
+  'assets/js/pdfview.js',
   'assets/vendor/page-flip.browser.js',
 ];
 

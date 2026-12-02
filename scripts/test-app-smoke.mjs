@@ -507,6 +507,50 @@ test('leaving the reader cancels a layout still in progress', async () => {
   assert.equal(get('headingIdMap')['chapter-one'], undefined, 'cancelled layout still built the book');
 });
 
+test('pdfview.js loads, and every element it uses exists', () => {
+  runScript('assets/js/pdfview.js');
+  const src = fs.readFileSync(path.join(ROOT, 'assets/js/pdfview.js'), 'utf8');
+  const ids = [...src.matchAll(/getElementById\('([^']+)'\)/g)].map((m) => m[1]);
+  assert.ok(ids.length >= 5);
+  const missing = ids.filter((id) => !window.document.getElementById(id));
+  assert.equal(missing.length, 0, `index.html is missing: ${missing.join(', ')}`);
+});
+
+test('PDF button shows only for books that have an original PDF', async () => {
+  closeReader();
+  window.__noPdf = { id: 'np', title: 'No PDF', author: 'x', cover: '#000', html: BOOK.html };
+  await run('openBook(window.__noPdf)');
+  await waitFor(() => get('currentBook') && get('currentBook').id === 'np', 'open no-pdf book');
+  assert.equal(window.document.getElementById('pdf-btn').hidden, true);
+  closeReader();
+  window.__withPdf = { ...window.__noPdf, id: 'wp', title: 'With PDF', pdf: 'data/books/p.bin' };
+  await run('openBook(window.__withPdf)');
+  await waitFor(() => get('currentBook') && get('currentBook').id === 'wp', 'open pdf book');
+  assert.equal(window.document.getElementById('pdf-btn').hidden, false);
+  assert.equal(window.document.getElementById('pdf-btn').textContent, 'PDF');
+});
+
+test('a failed PDF download stays in the text view with a message', async () => {
+  // fetch for p.bin 404s in this test environment
+  await run('togglePdfMode()');
+  assert.equal(get('isPdfMode()'), false);
+  assert.equal(window.document.getElementById('pdf-view').hidden, true);
+  assert.match(toastText(), /Could not open the original PDF|internet/);
+  assert.equal(window.document.getElementById('loading-overlay').hidden, true);
+});
+
+test('shelves: books with a shelf name get their own section', () => {
+  closeReader();
+  run(`library = { books: [window.__book,
+    { id: 'f1', kind: 'full', title: 'Novel', author: 'a', cover: '#111', src: 'x', words: 10 },
+    { id: 'f2', kind: 'full', shelf: 'Interview prep', title: 'Guide', author: 'a', cover: '#111', src: 'y', words: 10 }] }; renderLibrary()`);
+  const extra = window.document.getElementById('extra-shelves');
+  assert.match(extra.textContent, /Interview prep/);
+  assert.match(extra.textContent, /Guide/);
+  assert.doesNotMatch(window.document.getElementById('full-grid').textContent, /Guide/);
+  assert.match(window.document.getElementById('full-grid').textContent, /Novel/);
+});
+
 test('logout forgets the in-memory key', async () => {
   window.document.getElementById('logout-btn').click();
   await waitFor(() => get('libraryKey') === null, 'key cleared');

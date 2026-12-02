@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex,nofollow" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <title>Private Library</title>
-  <meta name="theme-color" content="#0e0805" />
+  <meta name="theme-color" content="#f6f5f1" />
   <link rel="manifest" href="manifest.webmanifest" />
   <!-- Everything is local: no CDN, no font host. Nothing external can inject
        script onto the page where the master password is typed, and the whole
@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="assets/css/fonts.css" />
   <link rel="stylesheet" href="assets/css/style.css" />
   <link rel="stylesheet" href="assets/css/redesign.css" />
+  <link rel="stylesheet" href="assets/css/theme-light.css" />
 </head>
 <body>
   <!-- Login Screen -->
@@ -47,6 +48,9 @@
       <section id="continue-reading" class="continue-card" hidden aria-label="Continue reading"></section>
       <h2 class="shelf-title" id="shelf-title">Your shelf</h2>
       <div id="book-grid" class="book-grid" aria-labelledby="shelf-title"></div>
+
+      <!-- Extra shelves (e.g. "Interview prep") are built here from each book's shelf name. -->
+      <div id="extra-shelves"></div>
 
       <section id="full-shelf" class="full-shelf" aria-labelledby="full-title" hidden>
         <h2 class="shelf-title" id="full-title">Full books</h2>
@@ -83,6 +87,7 @@
         <p id="reader-chapter" class="reader-chapter"></p>
       </div>
       <div class="reader-tools">
+        <button id="pdf-btn" type="button" aria-label="Show the original PDF pages" aria-pressed="false" title="Original PDF pages (P)" hidden>PDF</button>
         <button id="bookmark-btn" type="button" aria-label="Bookmark this section" title="Bookmark (B)">☆</button>
         <button id="panel-btn" type="button" aria-label="Contents, bookmarks and notes" title="Contents / Marks / Search (C)">☰</button>
         <button id="settings-btn" type="button" aria-label="Reading settings" aria-expanded="false" aria-controls="settings-pop" title="Reading settings">Aa</button>
@@ -161,6 +166,13 @@
       <div id="flipbook" class="flipbook" role="document"></div>
       <button id="next-page" class="nav-btn nav-btn-next" type="button" aria-label="Next page">›</button>
     </div>
+    <!-- Original PDF view: pages render as you scroll (only nearby ones are kept). -->
+    <div id="pdf-view" class="pdf-view" hidden tabindex="0" aria-label="Original PDF pages"></div>
+    <div id="pdf-zoom" class="pdf-zoom" hidden>
+      <button id="pdf-zoom-out" type="button" aria-label="Zoom out">−</button>
+      <span id="pdf-zoom-level">100%</span>
+      <button id="pdf-zoom-in" type="button" aria-label="Zoom in">+</button>
+    </div>
     <div class="reader-footer">
       <span id="page-indicator" aria-live="polite"></span>
       <input type="range" id="page-slider" min="0" max="0" value="0" aria-label="Jump to page" />
@@ -183,5 +195,6 @@
   <script src="assets/js/paginate.js" defer></script>
   <script src="assets/js/epub.js" defer></script>
   <script src="assets/js/app.js" defer></script>
+  <script src="assets/js/pdfview.js" defer></script>
 </body>
 </html>

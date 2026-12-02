@@ -1,0 +1,426 @@
+/* ============================================================
+   Clean light theme (Kindle-like). Loaded last; overrides style.css and
+   redesign.css colours. One accent (teal), near-black text, white pages.
+   The Night page theme switches the whole app to neutral dark.
+   Contrast: text >= 7:1, secondary text >= 4.5:1 in both modes.
+   ============================================================ */
+
+/* Same specificity as redesign.css's day block, so these win (loaded later). */
+:root,
+:root[data-page-theme='day'] {
+  --ui-bg: #f6f5f1;
+  --ui-surface: #ffffff;
+  --ui-surface-2: #f1efea;
+  --ui-border: #e2dfd7;
+  --ui-text: #1d1d1f;      /* 15:1 on bg */
+  --ui-text-2: #4f4b44;    /* 8:1 */
+  --ui-text-3: #6b675f;    /* 5.3:1 */
+  --ui-accent: #0f766e;    /* 5.4:1 as text on bg; white on it 5.5:1 */
+  --ui-accent-strong: #0b5f58;
+  --ui-on-accent: #ffffff;
+  --ui-accent-soft: rgba(15, 118, 110, 0.10);
+  --ui-shadow: 0 1px 2px rgba(30, 25, 15, 0.06), 0 8px 24px rgba(30, 25, 15, 0.08);
+  --ui-shadow-lg: 0 2px 6px rgba(30, 25, 15, 0.08), 0 20px 48px rgba(30, 25, 15, 0.14);
+  --ui-stage: #ecebe6;
+
+  --display: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+
+  /* Pages: clean white paper, black ink, teal rules */
+  --paper-top: #ffffff;
+  --paper: #fffefb;
+  --paper-shade: #fbfaf6;
+  --paper-edge: #e8e5dd;
+  --paper-tint: transparent;
+  --ink: #1f1d1a;
+  --ink-soft: #4a463f;
+  --burgundy: #141414;          /* headings + bold */
+  --burgundy-deep: #000000;
+  --gold-ink: #0f766e;          /* rules, markers, quote bar */
+  --quote-bg: rgba(15, 118, 110, 0.06);
+  --th-bg: #f1efea;
+  --code-bg: #f1efea;
+  --rule: #e2dfd7;
+  --caveat: #8a4b0f;
+  --gold: #0f766e;
+  --gold-bright: #0f766e;
+}
+:root[data-page-theme='sepia'] {
+  --ui-stage: #e9e2d2;
+  --paper-top: #f6edda;
+  --paper: #f3e9d3;
+  --paper-shade: #efe3ca;
+  --ink: #33281c;
+  --ink-soft: #5a4a37;
+  --burgundy: #2a1f14;
+  --burgundy-deep: #1a120a;
+  --gold-ink: #8a5a2b;
+  --quote-bg: rgba(138, 90, 43, 0.08);
+  --th-bg: rgba(138, 90, 43, 0.12);
+  --code-bg: rgba(138, 90, 43, 0.10);
+  --rule: rgba(138, 90, 43, 0.3);
+}
+:root[data-page-theme='night'] {
+  --ui-bg: #121314;
+  --ui-surface: #1b1c1e;
+  --ui-surface-2: #232427;
+  --ui-border: #303236;
+  --ui-text: #ececea;      /* 15:1 */
+  --ui-text-2: #bdbab3;    /* 9:1 */
+  --ui-text-3: #9a968e;    /* 6:1 */
+  --ui-accent: #2dd4bf;    /* 10:1 on bg */
+  --ui-accent-strong: #5eead4;
+  --ui-on-accent: #04201d;
+  --ui-accent-soft: rgba(45, 212, 191, 0.12);
+  --ui-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --ui-shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.5), 0 20px 48px rgba(0, 0, 0, 0.5);
+  --ui-stage: #0c0d0e;
+
+  --paper-top: #1a1b1d;
+  --paper: #18191b;
+  --paper-shade: #161719;
+  --paper-edge: #2a2c2f;
+  --ink: #e4e2dd;          /* 13:1 */
+  --ink-soft: #b8b4ac;     /* 8:1 */
+  --burgundy: #f4f2ee;
+  --burgundy-deep: #ffffff;
+  --gold-ink: #2dd4bf;
+  --quote-bg: rgba(45, 212, 191, 0.07);
+  --th-bg: #232427;
+  --code-bg: #232427;
+  --rule: #34363a;
+  --caveat: #f0b46a;
+  --gold: #2dd4bf;
+  --gold-bright: #2dd4bf;
+}
+
+/* ---------- Base ---------- */
+html, body { background: var(--ui-bg); color: var(--ui-text); }
+:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+::selection { background: var(--ui-accent-soft); }
+
+/* ---------- Login ---------- */
+.screen-login { background: var(--ui-bg); }
+.login-card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow-lg);
+}
+.login-card::before, .login-card::after { display: none; }
+.login-emblem { filter: none; }
+.login-card h1 {
+  font-family: var(--display);
+  color: var(--ui-text);
+  text-shadow: none;
+  letter-spacing: -0.2px;
+  font-weight: 700;
+}
+.login-subtitle { color: var(--ui-text-3); opacity: 1; }
+#password {
+  background: var(--ui-surface-2);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text);
+}
+#password::placeholder { color: var(--ui-text-3); }
+#password:focus { border-color: var(--ui-accent); background: var(--ui-surface); box-shadow: 0 0 0 4px var(--ui-accent-soft); }
+#unlock-btn {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-family: var(--display);
+  letter-spacing: 1.5px;
+  box-shadow: none;
+}
+#unlock-btn::before { display: none; }
+#unlock-btn:hover { background: var(--ui-accent-strong); }
+#login-error { color: #b42318; }
+:root[data-page-theme='night'] #login-error { color: #ff8a7a; }
+
+/* ---------- Library ---------- */
+.screen-library { background: var(--ui-bg); }
+.library-header {
+  background: color-mix(in srgb, var(--ui-bg) 88%, transparent);
+  border-bottom: 1px solid var(--ui-border);
+}
+.library-header::after { display: none; }
+.library-header h1 {
+  font-family: var(--display);
+  color: var(--ui-text);
+  text-shadow: none;
+  letter-spacing: -0.3px;
+  font-weight: 700;
+}
+#logout-btn {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text-2);
+}
+#logout-btn:hover, #logout-btn:active { background: var(--ui-surface-2); color: var(--ui-text); border-color: var(--ui-text-3); }
+.library-body { scrollbar-color: var(--ui-border) transparent; }
+.shelf-title {
+  font-family: var(--display);
+  color: var(--ui-text);
+  letter-spacing: 0.2px;
+  text-transform: none;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+.library-footer { border-top: 1px solid var(--ui-border); color: var(--ui-text-3); }
+#library-count { color: var(--ui-text-3); letter-spacing: 0.5px; }
+.full-shelf, .device-shelf { border-top-color: var(--ui-border); }
+.device-note { color: var(--ui-text-3); }
+
+.continue-card {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow);
+}
+.continue-kicker { color: var(--ui-accent); font-weight: 700; }
+.continue-title { font-family: var(--display); color: var(--ui-text); font-weight: 700; letter-spacing: -0.3px; }
+.continue-chapter { color: var(--ui-text-2); }
+.continue-meter { background: var(--ui-surface-2); }
+.continue-meter > span { background: var(--ui-accent); }
+.continue-meta { color: var(--ui-text-3); }
+.continue-btn {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  box-shadow: none;
+}
+.continue-btn:hover { background: var(--ui-accent-strong); box-shadow: var(--ui-shadow); }
+
+/* Book covers keep their colour gradients; lighter shadows on a light shelf. */
+.book-card {
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 10px 22px rgba(30, 25, 15, 0.16),
+    inset -3px 0 6px rgba(0, 0, 0, 0.25);
+  border-radius: 4px 10px 10px 4px;
+}
+.book-card:hover, .book-card:focus-visible {
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.14), 0 22px 40px rgba(30, 25, 15, 0.22),
+    0 0 0 2px var(--ui-accent);
+}
+.book-card h3 { font-family: var(--display); font-weight: 700; letter-spacing: -0.1px; }
+.book-progress > span { background: #5eead4; box-shadow: none; }
+
+.add-epub-btn {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text-2);
+}
+.add-epub-btn:hover { background: var(--ui-surface-2); border-color: var(--ui-text-3); }
+.device-shelf.is-empty .add-epub-btn { background: transparent; color: var(--ui-text-3); border-color: var(--ui-border); }
+.device-empty { border-color: var(--ui-border); color: var(--ui-text-2); }
+
+/* ---------- Reader chrome ---------- */
+.screen-reader,
+.screen-reader.is-immersive { background: var(--ui-stage); }
+.reader-header, .screen-reader .reader-header {
+  background: var(--ui-surface);
+  border-bottom: 1px solid var(--ui-border);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.reader-header::after { display: none; }
+.reader-header h2 {
+  font-family: var(--display);
+  color: var(--ui-text);
+  text-shadow: none;
+  font-weight: 700;
+  letter-spacing: -0.1px;
+}
+.reader-chapter { color: var(--ui-text-3); }
+.reader-tools button,
+#back-to-library {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text-2);
+}
+.reader-tools button:hover:not(:disabled),
+#back-to-library:hover { background: var(--ui-surface-2); border-color: var(--ui-text-3); color: var(--ui-text); }
+#settings-btn[aria-expanded='true'],
+#fullscreen-btn[aria-pressed='true'] { background: var(--ui-accent-soft); border-color: var(--ui-accent); color: var(--ui-accent); }
+#bookmark-btn.is-marked { color: var(--ui-accent); border-color: var(--ui-accent); background: var(--ui-accent-soft); }
+.nav-btn {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text-2);
+  box-shadow: var(--ui-shadow);
+  text-shadow: none;
+}
+.nav-btn:hover { background: var(--ui-surface-2); color: var(--ui-text); border-color: var(--ui-text-3); }
+
+.reader-footer {
+  background: var(--ui-surface);
+  border-top: 1px solid var(--ui-border);
+  backdrop-filter: none;
+}
+.reader-footer #page-indicator, .progress-pct { color: var(--ui-text-3); }
+#page-slider {
+  background: linear-gradient(90deg, var(--ui-accent) 0, var(--ui-accent) var(--fill, 0%), var(--ui-surface-2) var(--fill, 0%));
+  accent-color: var(--ui-accent);
+}
+#page-slider::-webkit-slider-thumb { background: var(--ui-surface); border: 2px solid var(--ui-accent); box-shadow: var(--ui-shadow); }
+#page-slider::-moz-range-thumb { background: var(--ui-surface); border: 2px solid var(--ui-accent); box-shadow: var(--ui-shadow); }
+.read-progress { background: var(--ui-surface-2); }
+.read-progress > span { background: var(--ui-accent); }
+.screen-reader.is-immersive .reader-header { background: transparent; border-bottom: none; }
+.screen-reader.is-immersive .reader-tools button { background: var(--ui-surface); }
+
+/* Page: a clean sheet with a soft shadow, no grain or inner frame. */
+.page {
+  box-shadow: inset 0 0 0 1px var(--paper-edge);
+}
+.page::before { display: none; }
+.page::after { display: none; }
+.page-content h1, .page-content h2, .page-content h3, .page-content h4 { font-family: var(--display); letter-spacing: -0.2px; }
+.page-content h1 { font-weight: 800; }
+.page-content h1::after { color: var(--gold-ink); }
+.page-content th { font-family: var(--display); }
+
+/* Covers inside the book: same family as the shelf covers, neutral. */
+.page-cover {
+  background: linear-gradient(160deg, #1f2937 0%, #111827 100%);
+  color: #f9fafb;
+}
+.page-cover::after { border-color: rgba(255, 255, 255, 0.18); }
+.page-cover .page-content,
+.page-cover .page-content h1 { color: #f9fafb; font-family: var(--display); text-shadow: none; }
+.cover-subtitle { color: #d1d5db; }
+.cover-author { color: #9ca3af; opacity: 1; }
+
+/* ---------- Settings popover ---------- */
+.settings-pop {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow-lg);
+  color: var(--ui-text);
+}
+.set-label { color: var(--ui-text-3); font-family: var(--display); font-weight: 700; }
+.set-ctrl button {
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text);
+}
+.set-ctrl button:hover:not(:disabled) { border-color: var(--ui-text-3); }
+.stepper output { color: var(--ui-text); }
+.segmented button[aria-checked='true'] { background: var(--ui-accent); color: var(--ui-on-accent); border-color: var(--ui-accent); }
+.set-ctrl .swatch-day   { background: #fffefb; color: #1f1d1a; }
+.set-ctrl .swatch-sepia { background: #f3e9d3; color: #33281c; }
+.set-ctrl .swatch-night { background: #18191b; color: #e4e2dd; }
+.set-ctrl .swatch[aria-checked='true'] { border: 2px solid var(--ui-accent); box-shadow: 0 0 0 3px var(--ui-accent-soft); }
+.set-hint { color: var(--ui-text-3); border-top-color: var(--ui-border); }
+kbd { background: var(--ui-surface-2); border-color: var(--ui-border); color: var(--ui-text); }
+
+/* ---------- Side panel ---------- */
+.panel-backdrop { background: rgba(20, 20, 20, 0.35); }
+.side-panel {
+  background: var(--ui-surface);
+  border-left: 1px solid var(--ui-border);
+  box-shadow: -12px 0 40px rgba(0, 0, 0, 0.12);
+  color: var(--ui-text);
+}
+.panel-head, .panel-foot { border-color: var(--ui-border); }
+.panel-tab { background: transparent; border: 1px solid var(--ui-border); color: var(--ui-text-2); }
+.panel-tab:hover { color: var(--ui-text); border-color: var(--ui-text-3); }
+.panel-tab.is-active { background: var(--ui-accent); color: var(--ui-on-accent); border-color: var(--ui-accent); }
+#panel-close, #theme-btn { background: var(--ui-surface); border: 1px solid var(--ui-border); color: var(--ui-text-2); }
+#panel-close:hover, #theme-btn:hover { color: var(--ui-text); border-color: var(--ui-text-3); }
+.panel-entry { color: var(--ui-text); border-bottom: 1px solid var(--ui-border); }
+.panel-entry:hover { color: var(--ui-accent); background: var(--ui-accent-soft); }
+.panel-entry .entry-sub { color: var(--ui-text-3); }
+.panel-entry.lvl-3 { color: var(--ui-text-2); }
+.panel-empty, .panel-hint { color: var(--ui-text-3); }
+.marks-group-title { color: var(--ui-accent); font-family: var(--display); font-weight: 700; }
+.note-editor { background: var(--ui-surface-2); border-color: var(--ui-border); }
+.note-editor label { color: var(--ui-text-3); }
+#note-text, #search-input { background: var(--ui-surface); border: 1px solid var(--ui-border); color: var(--ui-text); }
+#note-text:focus, #search-input:focus { border-color: var(--ui-accent); }
+.note-actions button { background: var(--ui-surface); border: 1px solid var(--ui-border); color: var(--ui-text-2); }
+.note-actions button:hover { color: var(--ui-text); border-color: var(--ui-text-3); }
+#search-results mark { background: rgba(250, 204, 21, 0.45); color: inherit; }
+
+/* ---------- Loader, toast, remove-confirm ---------- */
+.loading-overlay { background: color-mix(in srgb, var(--ui-bg) 92%, transparent); }
+.spinner { border-color: var(--ui-surface-2); border-top-color: var(--ui-accent); }
+#loading-text { color: var(--ui-text-2); font-family: var(--display); text-shadow: none; letter-spacing: 0.5px; }
+.toast { background: #1d1d1f; border-color: #1d1d1f; color: #ffffff; }
+:root[data-page-theme='night'] .toast { background: #ececea; border-color: #ececea; color: #121314; }
+.local-remove.is-confirming { background: var(--ui-surface); border-color: var(--ui-border); }
+.local-remove.is-confirming p { color: var(--ui-text); }
+.local-remove.is-confirming button { background: var(--ui-surface-2); border-color: var(--ui-border); color: var(--ui-text); }
+.local-remove.is-confirming .lr-yes { background: #b42318; border-color: #b42318; color: #fff; }
+
+/* ---------- Original PDF view ---------- */
+.screen-reader.is-pdf .flipbook-stage { display: none; }
+.screen-reader.is-pdf #bookmark-btn,
+.screen-reader.is-pdf .panel-tab[data-tab="marks"],
+.screen-reader.is-pdf .panel-tab[data-tab="search"] { display: none; }
+#pdf-btn { font-family: var(--display); font-weight: 700; font-size: 0.75rem; letter-spacing: 0.4px; }
+#pdf-btn[aria-pressed='true'] { background: var(--ui-accent-soft); border-color: var(--ui-accent); color: var(--ui-accent); }
+.pdf-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: 12px 12px 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  background: var(--ui-stage);
+  outline: none;
+  overscroll-behavior: contain;
+}
+.pdf-view[hidden] { display: none; }
+.pdf-page {
+  flex: none;
+  background: #ffffff;
+  box-shadow: var(--ui-shadow);
+  border-radius: 2px;
+  position: relative;
+}
+/* Unrendered page: a faint shimmer so scrolling fast doesn't look broken. */
+.pdf-page:empty {
+  background: linear-gradient(90deg, #ffffff 0%, #f4f3ef 50%, #ffffff 100%) 0 0 / 200% 100%;
+  animation: pdfShimmer 1.4s linear infinite;
+}
+@keyframes pdfShimmer { to { background-position: -200% 0; } }
+.pdf-page canvas { display: block; }
+/* Sepia/Night apply to the PDF too, so the original pages match your theme. */
+:root[data-page-theme='sepia'] .pdf-page canvas { filter: sepia(0.35) brightness(0.97); }
+:root[data-page-theme='night'] .pdf-page,
+:root[data-page-theme='night'] .pdf-page:empty { background: #18191b; }
+:root[data-page-theme='night'] .pdf-page canvas { filter: invert(0.9) hue-rotate(180deg); }
+.pdf-zoom {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  box-shadow: var(--ui-shadow-lg);
+}
+.pdf-zoom[hidden] { display: none; }
+.pdf-zoom button {
+  width: 36px; height: 36px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--ui-text);
+  font-size: 1.1rem;
+  cursor: pointer;
+}
+.pdf-zoom button:hover { background: var(--ui-surface-2); }
+#pdf-zoom-level {
+  min-width: 3.4em;
+  text-align: center;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-text-2);
+}
+.screen-reader.is-immersive .pdf-zoom { bottom: calc(16px + env(safe-area-inset-bottom)); }
+@media (prefers-reduced-motion: reduce) { .pdf-page:empty { animation: none; } }
+
+/* Browser chrome colour follows the theme. */

@@ -18,6 +18,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.join(__dirname, '..');
 const SOURCE_DIR = path.join(ROOT, 'source');
 const EPUB_DIR = path.join(SOURCE_DIR, 'epub');           // full books (private, gitignored)
+const PDF_DIR = path.join(SOURCE_DIR, 'pdf');             // their original PDFs (optional)
 const DATA_DIR = path.join(ROOT, 'data');
 const BOOKS_DIR = path.join(DATA_DIR, 'books');            // one encrypted file per full book
 
@@ -214,21 +215,44 @@ async function main() {
     for (let n = 2; usedIds.has(id); n++) id = `full-${slug}-${n}`;
     usedIds.add(id);
     const words = countWords(parsed.html);
+
+    // The original PDF (source/pdf/<same name>.pdf), for the "Original PDF"
+    // view: raw bytes, encrypted as binary (12-byte IV + AES-GCM ciphertext)
+    // so a 6 MB PDF doesn't grow by a third as base64.
+    let pdf = null;
+    let pdfSize = 0;
+    const pdfPath = path.join(PDF_DIR, f.replace(/\.epub$/i, '.pdf'));
+    if (fs.existsSync(pdfPath)) {
+      const bytes = fs.readFileSync(pdfPath);
+      const pname = createHmac('sha256', `${PASSWORD}|${saltTag}|pdf-file`).update(bytes).digest('hex').slice(0, 32);
+      pdf = `data/books/${pname}.bin`;
+      const pabs = path.join(ROOT, pdf);
+      if (!fs.existsSync(pabs)) {
+        const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
+        const ct = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+        fs.writeFileSync(pabs, Buffer.concat([Buffer.from(iv), Buffer.from(ct)]));
+      }
+      liveFiles.add(`${pname}.bin`);
+      pdfSize = bytes.length;
+    }
+
     books.push({
       id,
       kind: 'full',
+      shelf: over.shelf || 'Full books',
       title,
       subtitle: over.subtitle || '',
       author: over.author || parsed.author,
       cover: over.cover || parsed.cover,
       src: rel,
       words,
+      ...(pdf ? { pdf, pdfSize } : {}),
     });
-    console.log(`  ✓ ${title} — ${words.toLocaleString()} words → ${rel}`);
+    console.log(`  ✓ ${title} — ${words.toLocaleString()} words${pdf ? ` + original PDF (${(pdfSize / 1048576).toFixed(1)} MB)` : ''}`);
   }
   // Drop encrypted files for books that were removed or changed.
   for (const f of fs.readdirSync(BOOKS_DIR)) {
-    if (f.endsWith('.json') && !liveFiles.has(f)) fs.unlinkSync(path.join(BOOKS_DIR, f));
+    if (/\.(json|bin)$/.test(f) && !liveFiles.has(f)) fs.unlinkSync(path.join(BOOKS_DIR, f));
   }
 
   // Encrypt the library index (notes books inline + full-book pointers)

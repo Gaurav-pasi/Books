@@ -76,6 +76,19 @@ for (const book of lib.books) {
     } catch {
       fail(`${book.title}: ${book.src} does not decrypt`);
     }
+    if (book.pdf) {
+      referenced.add(path.basename(book.pdf));
+      const pfile = path.join(ROOT, book.pdf);
+      if (!fs.existsSync(pfile)) { fail(`${book.title}: missing ${book.pdf}`); continue; }
+      try {
+        const raw = fs.readFileSync(pfile);
+        const plain = Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv: raw.subarray(0, 12) }, key, raw.subarray(12)));
+        if (plain.subarray(0, 5).toString() !== '%PDF-') fail(`${book.title}: original PDF decrypts but isn't a PDF`);
+        if (book.pdfSize && plain.length !== book.pdfSize) fail(`${book.title}: PDF size mismatch`);
+      } catch {
+        fail(`${book.title}: ${book.pdf} does not decrypt`);
+      }
+    }
   } else {
     checkHtml(book, book.html);
   }

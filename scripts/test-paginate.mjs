@@ -149,6 +149,48 @@ test('h1 chapter headings start a fresh page', () => {
   );
 });
 
+// The bug in the screenshot: a paragraph that didn't fit whole was pushed to
+// the next page, leaving the bottom of this one blank.
+const fill = (p) => {
+  const div = window.document.createElement('div');
+  div.innerHTML = p;
+  return div.textContent.length;
+};
+test('a paragraph that does not fit whole continues across the page (no big gap)', () => {
+  const s = (n) => Array.from({ length: n }, (_, i) => `Sentence number ${i} is here.`).join(' ');
+  // page = 10 lines of 40 chars = 400 chars; first para ~4 lines, second ~16 lines.
+  const html = `<p>${s(5)}</p><p>${s(22)}</p>`;
+  const pages = paginateHtmlForBox(html, 400, 200);
+  const firstLen = fill(pages[0]);
+  assert.ok(firstLen > 300, `page 1 should be nearly full, has only ${firstLen} of ~400 chars`);
+  const all = pages.join('');
+  for (let i = 0; i < 22; i++) assert.ok(all.includes(`Sentence number ${i} is here.`), `lost sentence ${i}`);
+});
+
+test('continued paragraph keeps its id only on the first part', () => {
+  const s = Array.from({ length: 30 }, (_, i) => `Words ${i} here.`).join(' ');
+  const pages = paginateHtmlForBox(`<p>${'x '.repeat(120)}</p><p id="keep">${s}</p>`, 400, 200);
+  const ids = pages.join('').match(/id="keep"/g) || [];
+  assert.equal(ids.length, 1);
+});
+
+test('a list that does not fit continues on the next page with correct numbering', () => {
+  const items = Array.from({ length: 12 }, (_, i) => `<li>Item number ${i + 1} text here</li>`).join('');
+  const pages = paginateHtmlForBox(`<p>${'Intro text. '.repeat(20)}</p><ol>${items}</ol>`, 400, 200);
+  assert.match(pages[0], /<ol/, 'list should start on the first page');
+  const later = pages.slice(1).join('');
+  const m = later.match(/<ol start="(\d+)"/);
+  assert.ok(m, 'continued list must carry a start number');
+  const firstCount = (pages[0].match(/<li>/g) || []).length;
+  assert.equal(+m[1], firstCount + 1, 'numbering continues where page 1 stopped');
+});
+
+test('a heading is never left alone at the bottom of a page', () => {
+  const html = `<p>${'Filler words go here. '.repeat(17)}</p><h2 id="h">A Heading</h2><p>${'Body text after heading. '.repeat(20)}</p>`;
+  const pages = paginateHtmlForBox(html, 400, 200);
+  for (const p of pages) assert.ok(!/<h2[^>]*>A Heading<\/h2>\s*$/.test(p.trim()), 'orphaned heading at page end');
+});
+
 console.log('');
 if (failures > 0) {
   console.error(`${failures} test(s) failed\n`);
