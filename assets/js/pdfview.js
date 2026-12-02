@@ -4,23 +4,33 @@
    A full book can carry its original PDF (data/books/<hmac>.bin: 12-byte IV
    + AES-GCM ciphertext under the library key). It is downloaded and
    decrypted only when you switch to this view, then rendered with the
-   self-hosted PDF.js (assets/vendor/pdfjs). Pages render as they scroll into
-   view and are released when far away, so a 500-page book stays light on a
-   phone. Loaded after app.js and uses its globals (libraryKey, subtle,
-   pageIndicator, pageSlider, …).
+   self-hosted PDF.js (assets/vendor/pdfjs).
+
+   Two layouts:
+   - Book (default): the real PDF pages in the same page-flip book as the
+     text view — a two-page spread with the cover on its own on wide
+     screens, one page with swipe on phones. Only the pages around the one
+     you're on are drawn.
+   - Scroll: pages one under another, with zoom (for small print on phones).
+   Loaded after app.js and uses its globals (libraryKey, subtle,
+   pageIndicator, pageSlider, St, …).
    ============================================================ */
 
 const pdfBtn = document.getElementById('pdf-btn');
 const pdfView = document.getElementById('pdf-view');
 const pdfZoomBar = document.getElementById('pdf-zoom');
 const pdfZoomLevel = document.getElementById('pdf-zoom-level');
+const pdfLayoutBtn = document.getElementById('pdf-layout-btn');
 
-const PDF_MODE_KEY = 'lib_pdfmode_v1';   // { bookId: true } — remembered view
-const PDF_POS_KEY = 'lib_pdfpos_v1';     // { bookId: pageNumber }
+const PDF_MODE_KEY = 'lib_pdfmode_v1';     // { bookId: true } — remembered view
+const PDF_POS_KEY = 'lib_pdfpos_v1';       // { bookId: pageNumber }
+const PDF_LAYOUT_KEY = 'lib_pdflayout_v1'; // 'book' | 'scroll'
 const ZOOMS = [0.6, 0.75, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2, 2.5, 3];
+const BOOK_KEEP = 4; // pages drawn on each side of the open spread
 
 let pdfjsLib = null;
-let pdf = null; // { book, doc, pages: [{el, canvas, w, h, rendered, task}], zoomIdx, observer, current }
+// { book, doc, layout, pages: [{n, el, w, h, rendered, task, cssW, cssH}], zoomIdx, observer, current, flip, leafW, leafH }
+let pdf = null;
 
 function vendorUrl(p) {
   return new URL(`assets/vendor/pdfjs/${p}`, location.href).href;
@@ -57,6 +67,9 @@ function rememberPdfMode(book, on) {
   if (on) all[book.id] = true; else delete all[book.id];
   saveJson(PDF_MODE_KEY, all);
 }
+function preferredLayout() {
+  try { return localStorage.getItem(PDF_LAYOUT_KEY) === 'scroll' ? 'scroll' : 'book'; } catch { return 'book'; }
+}
 
 function updatePdfButton(book) {
   if (!pdfBtn) return;
@@ -67,43 +80,58 @@ function updatePdfButton(book) {
   pdfBtn.setAttribute('aria-label', isPdfMode() ? 'Back to reflowed text' : 'Show the original PDF pages');
 }
 
-// Width available for a page at 100% zoom.
-function baseWidth() {
-  const w = pdfView.clientWidth - 24;
-  return Math.max(240, Math.min(w, 900));
-}
-
-function layoutPages() {
-  const scale = ZOOMS[pdf.zoomIdx];
-  const width = Math.round(baseWidth() * scale);
-  for (const p of pdf.pages) {
-    p.cssW = width;
-    p.cssH = Math.round((width * p.h) / p.w);
-    p.el.style.width = `${p.cssW}px`;
-    p.el.style.height = `${p.cssH}px`;
-    if (p.rendered) unrenderPage(p); // re-render at the new size when visible
+function updatePdfBar() {
+  if (!pdf) return;
+  const book = pdf.layout === 'book';
+  pdfZoomBar.classList.toggle('is-book', book);
+  if (pdfLayoutBtn) {
+    pdfLayoutBtn.textContent = book ? 'Scroll' : 'Book';
+    pdfLayoutBtn.title = book ? 'Scroll the pages (with zoom)' : 'Turn the pages like a book';
   }
-  if (pdfZoomLevel) pdfZoomLevel.textContent = `${Math.round(scale * 100)}%`;
+  if (pdfZoomLevel) pdfZoomLevel.textContent = `${Math.round(ZOOMS[pdf.zoomIdx] * 100)}%`;
 }
 
+// Where you are: indicator, slider, progress, saved position.
+function setCurrent(n) {
+  if (!pdf || n === pdf.current) return;
+  pdf.current = n;
+  const total = pdf.pages.length;
+  pageIndicator.textContent = `${n} / ${total}`;
+  const pct = total > 1 ? Math.round(((n - 1) / (total - 1)) * 100) : 0;
+  if (progressPct) progressPct.textContent = `${pct}%`;
+  if (readProgressBar) readProgressBar.style.width = `${pct}%`;
+  pageSlider.value = n - 1;
+  pageSlider.style.setProperty('--fill', `${pct}%`);
+  const all = loadJson(PDF_POS_KEY, {});
+  all[pdf.book.id] = n;
+  saveJson(PDF_POS_KEY, all);
+  if (readerChapter) readerChapter.textContent = `Original PDF · page ${n}`;
+}
+
+// ---------------------------------------------------------------- drawing
+// Draws page p into its element at p.cssW × p.cssH, keeping the PDF page's
+// own proportions (a page shaped unlike the book sits centred on paper).
 async function renderPage(p) {
-  if (p.rendered || p.task) return;
-  const page = await pdf.doc.getPage(p.n);
+  if (!pdf || p.rendered || p.task) return;
+  const mine = pdf;
+  const page = await mine.doc.getPage(p.n);
+  if (pdf !== mine) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const viewport = page.getViewport({ scale: (p.cssW / p.w) * dpr });
+  const fit = Math.min(p.cssW / p.w, p.cssH / p.h);
+  const viewport = page.getViewport({ scale: fit * dpr });
   const canvas = document.createElement('canvas');
   canvas.width = Math.floor(viewport.width);
   canvas.height = Math.floor(viewport.height);
-  canvas.style.width = `${p.cssW}px`;
-  canvas.style.height = `${p.cssH}px`;
+  canvas.style.width = `${Math.round(p.w * fit)}px`;
+  canvas.style.height = `${Math.round(p.h * fit)}px`;
   p.task = page.render({ canvasContext: canvas.getContext('2d'), viewport });
   try {
     await p.task.promise;
-    if (!pdf || !p.el.isConnected) return;
+    if (pdf !== mine || !p.el.isConnected) return;
     p.el.replaceChildren(canvas);
     p.rendered = true;
   } catch {
-    /* cancelled (scrolled away / zoom changed) */
+    /* cancelled (moved away / resized) */
   } finally {
     p.task = null;
   }
@@ -114,11 +142,26 @@ function unrenderPage(p) {
   p.rendered = false;
 }
 
-// Draw the pages in or near view. The IntersectionObserver alone misses pages
-// that were cleared while already visible (zoom, resize), because nothing
-// "enters" the view then, so they'd stay blank.
+// ---------------------------------------------------------------- scroll layout
+function baseWidth() {
+  const w = pdfView.clientWidth - 24;
+  return Math.max(240, Math.min(w, 900));
+}
+function layoutScroll() {
+  const width = Math.round(baseWidth() * ZOOMS[pdf.zoomIdx]);
+  for (const p of pdf.pages) {
+    p.cssW = width;
+    p.cssH = Math.round((width * p.h) / p.w);
+    p.el.style.width = `${p.cssW}px`;
+    p.el.style.height = `${p.cssH}px`;
+    if (p.rendered) unrenderPage(p);
+  }
+  updatePdfBar();
+}
+// Draw the pages in or near view (an IntersectionObserver alone misses pages
+// cleared while already visible, after a zoom or resize).
 function renderNearby() {
-  if (!pdf) return;
+  if (!pdf || pdf.layout !== 'scroll') return;
   const top = pdfView.scrollTop - pdfView.clientHeight;
   const bottom = pdfView.scrollTop + pdfView.clientHeight * 2;
   for (const p of pdf.pages) {
@@ -127,50 +170,170 @@ function renderNearby() {
     else if (y > bottom) break;
   }
 }
-
 function onPdfScroll() {
-  if (!pdf) return;
+  if (!pdf || pdf.layout !== 'scroll') return;
   renderNearby();
-  // Current page = the one crossing the upper third of the view.
   const mark = pdfView.scrollTop + pdfView.clientHeight / 3;
   let cur = 1;
   for (const p of pdf.pages) {
     if (p.el.offsetTop <= mark) cur = p.n; else break;
   }
-  if (cur !== pdf.current) {
-    pdf.current = cur;
-    const total = pdf.pages.length;
-    pageIndicator.textContent = `${cur} / ${total}`;
-    const pct = total > 1 ? Math.round(((cur - 1) / (total - 1)) * 100) : 0;
-    if (progressPct) progressPct.textContent = `${pct}%`;
-    if (readProgressBar) readProgressBar.style.width = `${pct}%`;
-    pageSlider.value = cur - 1;
-    pageSlider.style.setProperty('--fill', `${pct}%`);
-    const all = loadJson(PDF_POS_KEY, {});
-    all[pdf.book.id] = cur;
-    saveJson(PDF_POS_KEY, all);
-    if (readerChapter) readerChapter.textContent = `Original PDF · page ${cur}`;
-  }
-  // Release canvases far from view (memory on phones).
+  setCurrent(cur);
   const top = pdfView.scrollTop - pdfView.clientHeight * 3;
   const bottom = pdfView.scrollTop + pdfView.clientHeight * 4;
   for (const p of pdf.pages) {
     if (p.rendered && (p.el.offsetTop + p.cssH < top || p.el.offsetTop > bottom)) unrenderPage(p);
   }
 }
-
-function pdfGoToPage(n) {
-  if (!pdf) return;
+function buildScroll(startPage) {
+  pdfView.classList.remove('is-book');
+  pdfView.replaceChildren();
+  const frag = document.createDocumentFragment();
+  for (const p of pdf.pages) {
+    p.el = document.createElement('div');
+    p.el.className = 'pdf-page';
+    p.el.dataset.n = String(p.n);
+    p.rendered = false;
+    frag.appendChild(p.el);
+  }
+  pdfView.appendChild(frag);
+  layoutScroll();
+  pdf.observer = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting || !pdf) continue;
+      const p = pdf.pages[Number(e.target.dataset.n) - 1];
+      if (p) renderPage(p);
+    }
+  }, { root: pdfView, rootMargin: '120% 0px' });
+  for (const p of pdf.pages) pdf.observer.observe(p.el);
+  pdf.current = 0;
+  scrollToPage(startPage);
+}
+function scrollToPage(n) {
   const p = pdf.pages[Math.min(Math.max(n, 1), pdf.pages.length) - 1];
   pdfView.scrollTop = p.el.offsetTop - 8;
-  pdf.current = 0; // force the indicator/position to refresh
   onPdfScroll();
+}
+
+// ---------------------------------------------------------------- book layout
+// The book's page size: the PDF's usual page shape, as large as fits.
+function bookPageSize() {
+  const sample = pdf.pages.slice(0, Math.min(pdf.pages.length, 30)).map((p) => p.w / p.h).sort((a, b) => a - b);
+  const aspect = sample[Math.floor(sample.length / 2)] || 0.7;
+  const W = Math.max(pdfView.clientWidth - 16, 240);
+  const H = Math.max(pdfView.clientHeight - 16, 300);
+  const spread = pdfView.clientWidth >= 760 && pdfView.clientWidth / Math.max(pdfView.clientHeight, 1) > 1.05;
+  let pageH = H;
+  let pageW = pageH * aspect;
+  const room = spread ? W / 2 : W;
+  if (pageW > room) { pageW = room; pageH = pageW / aspect; }
+  return { pageW: Math.floor(pageW), pageH: Math.floor(pageH), spread };
+}
+function renderAround(index) {
+  if (!pdf || pdf.layout !== 'book') return;
+  // The open spread first, then outwards, so what you see draws first.
+  const order = [index, index + 1, index - 1, index + 2, index + 3, index - 2, index + 4, index - 3];
+  for (const i of order) if (pdf.pages[i]) renderPage(pdf.pages[i]);
+  for (const p of pdf.pages) {
+    const i = p.n - 1;
+    if (p.rendered && (i < index - BOOK_KEEP - 1 || i > index + BOOK_KEEP + 1)) unrenderPage(p);
+  }
+}
+function buildBook(startPage) {
+  if (typeof St === 'undefined' || !St.PageFlip) {
+    pdf.layout = 'scroll';
+    return buildScroll(startPage);
+  }
+  pdfView.classList.add('is-book');
+  pdfView.replaceChildren();
+  const { pageW, pageH, spread } = bookPageSize();
+  const holder = document.createElement('div');
+  holder.className = 'pdf-book';
+  pdfView.appendChild(holder);
+  const last = pdf.pages.length;
+  for (const p of pdf.pages) {
+    p.el = document.createElement('div');
+    p.el.className = 'pdf-leaf';
+    if (p.n === 1 || p.n === last) p.el.dataset.density = 'hard'; // covers
+    p.cssW = pageW;
+    p.cssH = pageH;
+    p.rendered = false;
+    holder.appendChild(p.el);
+  }
+  const flip = new St.PageFlip(holder, {
+    width: pageW,
+    height: pageH,
+    size: 'fixed',
+    minWidth: 200,
+    maxWidth: 2000,
+    minHeight: 260,
+    maxHeight: 3000,
+    drawShadow: true,
+    maxShadowOpacity: 0.45,
+    flippingTime: 650,
+    showCover: true,
+    usePortrait: !spread,
+    mobileScrollSupport: false,
+    swipeDistance: 30,
+    showPageCorners: true,
+    disableFlipByClick: false,
+    autoSize: false,
+  });
+  flip.loadFromHTML(pdf.pages.map((p) => p.el));
+  pdf.flip = flip;
+  pdf.current = 0;
+  flip.on('flip', (e) => {
+    if (!pdf || pdf.flip !== flip) return;
+    setCurrent(e.data + 1);
+    renderAround(e.data);
+  });
+  const start = Math.min(Math.max(startPage, 1), last) - 1;
+  if (start > 0) flip.turnToPage(start);
+  setCurrent(start + 1);
+  renderAround(start);
+}
+function destroyLayout() {
+  if (!pdf) return;
+  if (pdf.observer) { pdf.observer.disconnect(); pdf.observer = null; }
+  for (const p of pdf.pages) if (p.task) { try { p.task.cancel(); } catch {} p.task = null; }
+  if (pdf.flip) { try { pdf.flip.destroy(); } catch {} pdf.flip = null; }
+  pdfView.replaceChildren();
+}
+function buildLayout(startPage) {
+  destroyLayout();
+  for (const p of pdf.pages) p.rendered = false;
+  if (pdf.layout === 'book') buildBook(startPage); else buildScroll(startPage);
+  updatePdfBar();
+}
+
+// ---------------------------------------------------------------- navigation
+function pdfGoToPage(n) {
+  if (!pdf) return;
+  const target = Math.min(Math.max(n, 1), pdf.pages.length);
+  if (pdf.layout === 'book' && pdf.flip) {
+    const cur = pdf.flip.getCurrentPageIndex();
+    // A near page turns like a page; a far jump (slider, contents) lands directly.
+    if (Math.abs(target - 1 - cur) <= 2) pdf.flip.flip(target - 1);
+    else {
+      pdf.flip.turnToPage(target - 1);
+      setCurrent(target);
+      renderAround(target - 1);
+    }
+    return;
+  }
+  pdf.current = 0;
+  scrollToPage(target);
 }
 function pdfStep(dir) {
   if (!pdf) return;
+  if (pdf.layout === 'book' && pdf.flip) {
+    if (dir > 0) pdf.flip.flipNext(); else pdf.flip.flipPrev();
+    return;
+  }
   pdfGoToPage((pdf.current || 1) + dir);
 }
 
+// ---------------------------------------------------------------- enter / exit
 async function enterPdfMode(book) {
   if (!book || !book.pdf || !libraryKey) return false;
   showLoading('Opening the original PDF…');
@@ -194,41 +357,21 @@ async function enterPdfMode(book) {
     return false;
   }
   exitPdfMode(true);
-  pdf = { book, doc, pages: [], zoomIdx: ZOOMS.indexOf(1), current: 0 };
+  pdf = { book, doc, layout: preferredLayout(), pages: [], zoomIdx: ZOOMS.indexOf(1), current: 0, flip: null, observer: null };
   readerScreen.classList.add('is-pdf');
   pdfView.hidden = false;
   pdfZoomBar.hidden = false;
-  pdfView.replaceChildren();
 
-  // Page sizes: read every page's size up front (cheap) so the scroll height
-  // is right before anything is drawn.
-  const frag = document.createDocumentFragment();
+  // Every page's size up front (cheap), so layouts are right before drawing.
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
     const vp = page.getViewport({ scale: 1 });
-    const el = document.createElement('div');
-    el.className = 'pdf-page';
-    el.dataset.n = String(n);
-    pdf.pages.push({ n, el, w: vp.width, h: vp.height, rendered: false, task: null, cssW: 0, cssH: 0 });
-    frag.appendChild(el);
+    pdf.pages.push({ n, el: null, w: vp.width, h: vp.height, rendered: false, task: null, cssW: 0, cssH: 0 });
     if (n % 50 === 0) loadingText.textContent = `Opening the original PDF… ${Math.round((n / doc.numPages) * 100)}%`;
   }
-  pdfView.appendChild(frag);
-  layoutPages();
-
-  pdf.observer = new IntersectionObserver((entries) => {
-    for (const e of entries) {
-      if (!e.isIntersecting) continue;
-      const p = pdf && pdf.pages[Number(e.target.dataset.n) - 1];
-      if (p) renderPage(p);
-    }
-  }, { root: pdfView, rootMargin: '120% 0px' });
-  for (const p of pdf.pages) pdf.observer.observe(p.el);
-
   pageSlider.min = 0;
   pageSlider.max = doc.numPages - 1;
-  const saved = loadJson(PDF_POS_KEY, {})[book.id] || 1;
-  pdfGoToPage(saved);
+  buildLayout(loadJson(PDF_POS_KEY, {})[book.id] || 1);
   rememberPdfMode(book, true);
   updatePdfButton(book);
   hideLoading();
@@ -239,12 +382,11 @@ async function enterPdfMode(book) {
 // `quiet`: just tear down (switching books / reopening), don't touch the UI.
 function exitPdfMode(quiet) {
   if (!pdf) return;
-  if (pdf.observer) pdf.observer.disconnect();
-  for (const p of pdf.pages) if (p.task) { try { p.task.cancel(); } catch {} }
+  destroyLayout();
   try { pdf.doc.destroy(); } catch {}
   pdf = null;
-  pdfView.replaceChildren();
   pdfView.hidden = true;
+  pdfView.classList.remove('is-book');
   pdfZoomBar.hidden = true;
   readerScreen.classList.remove('is-pdf');
   if (!quiet) updatePdfButton(currentBook);
@@ -271,6 +413,14 @@ async function togglePdfMode() {
   } else {
     await enterPdfMode(currentBook);
   }
+}
+
+function togglePdfLayout() {
+  if (!pdf) return;
+  const keep = pdf.current || 1;
+  pdf.layout = pdf.layout === 'book' ? 'scroll' : 'book';
+  try { localStorage.setItem(PDF_LAYOUT_KEY, pdf.layout); } catch {}
+  buildLayout(keep);
 }
 
 // Contents from the PDF's own bookmarks.
@@ -305,8 +455,9 @@ async function renderPdfContents(container) {
   }
 }
 
-// ---- wiring ----
+// ---------------------------------------------------------------- wiring
 if (pdfBtn) pdfBtn.addEventListener('click', togglePdfMode);
+if (pdfLayoutBtn) pdfLayoutBtn.addEventListener('click', togglePdfLayout);
 if (pdfView) {
   let raf = 0;
   pdfView.addEventListener('scroll', () => {
@@ -315,19 +466,25 @@ if (pdfView) {
   }, { passive: true });
 }
 function pdfZoom(delta) {
-  if (!pdf) return;
+  if (!pdf || pdf.layout !== 'scroll') return;
   const next = Math.min(Math.max(pdf.zoomIdx + delta, 0), ZOOMS.length - 1);
   if (next === pdf.zoomIdx) return;
   const keep = pdf.current || 1;
   pdf.zoomIdx = next;
-  layoutPages();
-  pdfGoToPage(keep);
+  layoutScroll();
+  pdf.current = 0;
+  scrollToPage(keep);
 }
 document.getElementById('pdf-zoom-in').addEventListener('click', () => pdfZoom(1));
 document.getElementById('pdf-zoom-out').addEventListener('click', () => pdfZoom(-1));
+let pdfResizeTimer;
 window.addEventListener('resize', () => {
   if (!pdf) return;
-  const keep = pdf.current || 1;
-  layoutPages();
-  pdfGoToPage(keep);
+  clearTimeout(pdfResizeTimer);
+  pdfResizeTimer = setTimeout(() => {
+    if (!pdf) return;
+    const keep = pdf.current || 1;
+    if (pdf.layout === 'book') buildLayout(keep);
+    else { layoutScroll(); pdf.current = 0; scrollToPage(keep); }
+  }, 200);
 });

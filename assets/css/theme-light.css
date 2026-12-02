@@ -421,6 +421,48 @@ kbd { background: var(--ui-surface-2); border-color: var(--ui-border); color: va
   color: var(--ui-text-2);
 }
 .screen-reader.is-immersive .pdf-zoom { bottom: calc(16px + env(safe-area-inset-bottom)); }
+
+/* Book layout: the real PDF pages in the page-flip book. */
+.pdf-view.is-book {
+  overflow: hidden;
+  justify-content: center;
+  align-items: center;
+  padding: 8px;
+  gap: 0;
+}
+.pdf-book { margin: auto; }
+.pdf-leaf {
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+}
+.pdf-leaf:empty {
+  background: linear-gradient(90deg, #ffffff 0%, #f4f3ef 50%, #ffffff 100%) 0 0 / 200% 100%;
+  animation: pdfShimmer 1.4s linear infinite;
+}
+.pdf-leaf canvas { display: block; }
+:root[data-page-theme='sepia'] .pdf-leaf canvas { filter: sepia(0.35) brightness(0.97); }
+:root[data-page-theme='night'] .pdf-leaf,
+:root[data-page-theme='night'] .pdf-leaf:empty { background: #18191b; }
+:root[data-page-theme='night'] .pdf-leaf canvas { filter: invert(0.9) hue-rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .pdf-leaf:empty { animation: none; } }
+/* Zoom belongs to the scroll layout; the book shows only the layout switch. */
+.pdf-zoom.is-book #pdf-zoom-out,
+.pdf-zoom.is-book #pdf-zoom-in,
+.pdf-zoom.is-book #pdf-zoom-level { display: none; }
+.pdf-layout-btn {
+  width: auto !important;
+  border-radius: 999px !important;
+  padding: 0 14px;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 0.8rem !important;
+  color: var(--ui-accent) !important;
+}
+.pdf-zoom.is-book .pdf-layout-btn { padding: 0 16px; }
 @media (prefers-reduced-motion: reduce) { .pdf-page:empty { animation: none; } }
 
 /* Browser chrome colour follows the theme. */
