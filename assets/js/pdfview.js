@@ -114,8 +114,23 @@ function unrenderPage(p) {
   p.rendered = false;
 }
 
+// Draw the pages in or near view. The IntersectionObserver alone misses pages
+// that were cleared while already visible (zoom, resize), because nothing
+// "enters" the view then, so they'd stay blank.
+function renderNearby() {
+  if (!pdf) return;
+  const top = pdfView.scrollTop - pdfView.clientHeight;
+  const bottom = pdfView.scrollTop + pdfView.clientHeight * 2;
+  for (const p of pdf.pages) {
+    const y = p.el.offsetTop;
+    if (y + p.cssH >= top && y <= bottom) renderPage(p);
+    else if (y > bottom) break;
+  }
+}
+
 function onPdfScroll() {
   if (!pdf) return;
+  renderNearby();
   // Current page = the one crossing the upper third of the view.
   const mark = pdfView.scrollTop + pdfView.clientHeight / 3;
   let cur = 1;
@@ -148,6 +163,7 @@ function pdfGoToPage(n) {
   if (!pdf) return;
   const p = pdf.pages[Math.min(Math.max(n, 1), pdf.pages.length) - 1];
   pdfView.scrollTop = p.el.offsetTop - 8;
+  pdf.current = 0; // force the indicator/position to refresh
   onPdfScroll();
 }
 function pdfStep(dir) {

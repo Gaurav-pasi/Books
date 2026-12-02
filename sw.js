@@ -14,7 +14,7 @@
  * and is never touched here.
  */
 
-const SHELL_CACHE = 'library-shell-v12';
+const SHELL_CACHE = 'library-shell-v13';
 const DATA_CACHE = 'library-data-v1';
 
 const SHELL_ASSETS = [
