@@ -1,0 +1,7 @@
+data/books/*.bin binary
+data/books/*.json -text
+data/*.json -text
+*.bcmap binary
+*.pfb binary
+*.ttf binary
+*.woff2 binary
