@@ -292,8 +292,8 @@ function applyPageTheme() {
   const theme = prefs.pageTheme;
   document.documentElement.setAttribute('data-page-theme', theme);
   const themeMeta = document.querySelector('meta[name="theme-color"]');
-  if (themeMeta) themeMeta.content = theme === 'night' ? '#121314' : '#f6f5f1';
-  if (themeBtn) themeBtn.textContent = theme === 'night' ? '☀ Day page' : '🌙 Night page';
+  if (themeMeta) themeMeta.content = theme === 'night' ? '#17201e' : theme === 'sepia' ? '#f5ead4' : '#faf8f2';
+  if (themeBtn) themeBtn.textContent = theme === 'night' ? 'Use light pages' : 'Use night pages';
   document.querySelectorAll('.swatch').forEach((b) =>
     b.setAttribute('aria-checked', String(b.dataset.theme === theme))
   );
@@ -369,10 +369,12 @@ function showScreen(name) {
 }
 
 function showLoading(text = 'Decrypting…') {
+  document.querySelectorAll('.screen').forEach(el=>el.inert=true);
   loadingText.textContent = text;
   loadingOverlay.hidden = false;
 }
 function hideLoading() {
+  document.querySelectorAll('.screen').forEach(el=>el.inert=false);
   loadingOverlay.hidden = true;
 }
 
@@ -384,8 +386,9 @@ loginForm.addEventListener('submit', async (e) => {
   const pwd = passwordInput.value;
   if (!pwd) return;
 
+  revealKey(false);
   unlockBtn.disabled = true;
-  unlockBtn.textContent = 'UNLOCKING…';
+  unlockBtn.textContent = 'Unlocking…';
   loginError.textContent = '';
   showLoading('Decrypting library…');
 
@@ -398,11 +401,11 @@ loginForm.addEventListener('submit', async (e) => {
     loginError.textContent =
       err instanceof LibraryLoadError
         ? 'Could not load the library file. Check your connection and try again.'
-        : 'Wrong password. Try again.';
+        : 'That key didn’t work. Try again.';
     passwordInput.select();
   } finally {
     unlockBtn.disabled = false;
-    unlockBtn.textContent = 'UNLOCK';
+    unlockBtn.textContent = 'Unlock library';
     hideLoading();
   }
 });
@@ -432,10 +435,18 @@ async function tryAutoUnlock() {
 // Reading progress, if this book has been opened before. Page counts are
 // device-dependent, so the stored total is only a rough guide — good enough
 // to show "you're part way in", which is what pulls you back.
+function readingHistory() {
+  const positions=loadJson(POS_KEY,{});
+  const modes=loadJson('lib_pdfmode_v1',{});
+  for (const [id,pos] of Object.entries(loadJson('lib_pdf_progress_v1',{}))) {
+    if (modes[id]) positions[id]=pos;
+  }
+  return positions;
+}
 function bookProgress(book) {
-  const pos = getPosition(book.id);
+  const pos = (shelfHistory || readingHistory())[book.id];
   return pos && pos.total > 1
-    ? Math.min(100, Math.round((pos.page / (pos.total - 1)) * 100))
+    ? (pos.page >= pos.total-1 ? 100 : pos.page ? Math.min(99,Math.max(1,Math.round((pos.page/(pos.total-1))*100))) : 0)
     : 0;
 }
 
@@ -452,7 +463,7 @@ function formatDuration(min) {
   if (min < 60) return `${min} min`;
   const h = Math.floor(min / 60);
   const m = min % 60;
-  return m >= 10 ? `${h} h ${m} min` : `${h} h`;
+  return m ? `${h}h ${m}m` : `${h}h`;
 }
 
 // Chapter title around a stored anchor, read from the book HTML so it works
@@ -470,103 +481,281 @@ function chapterNameForAnchor(book, anchor) {
   return (tmp.content.textContent || '').replace(/\s+/g, ' ').trim();
 }
 
-function renderContinue() {
-  if (!continueEl) return;
-  const all = loadJson(POS_KEY, {});
-  let best = null;
-  for (const book of allBooks()) {
-    const pos = all[book.id];
-    if (pos && pos.page > 0 && (!best || (pos.at || 0) > (best.pos.at || 0))) best = { book, pos };
-  }
-  if (!best) {
-    continueEl.hidden = true;
-    continueEl.innerHTML = '';
-    return;
-  }
-  const { book, pos } = best;
-  const pct = bookProgress(book);
-  const chapter = chapterNameForAnchor(book, pos.anchor);
-  const left = Math.max(1, Math.round(readingMinutes(book) * (1 - pct / 100)));
-  continueEl.hidden = false;
-  continueEl.innerHTML = `
-    <button type="button" class="continue-cover" style="background:${book.cover}" aria-label="Resume ${escapeHtml(book.title)}">
-      <span>${escapeHtml(book.title)}</span>
-    </button>
-    <div class="continue-body">
-      <p class="continue-kicker">Continue reading</p>
-      <h2 class="continue-title">${escapeHtml(book.title)}</h2>
-      ${chapter ? `<p class="continue-chapter">${escapeHtml(chapter)}</p>` : ''}
-      <div class="continue-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="Progress">
-        <span style="width:${pct}%"></span>
-      </div>
-      <p class="continue-meta">${pct}% read · about ${formatDuration(left)} left</p>
-      <button type="button" class="continue-btn">Resume reading →</button>
-    </div>`;
-  const open = () => openBook(book);
-  continueEl.querySelector('.continue-btn').addEventListener('click', open);
-  continueEl.querySelector('.continue-cover').addEventListener('click', open);
+// The library has three destinations. Keep search and shelf state when returning from a book.
+const drawings = {
+  download:'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+  reading:'M12 6C9 4 6 3 2 4v15c4-1 7 0 10 2 3-2 6-3 10-2V4c-4-1-7 0-10 2v15',
+  shelf:'M3 4h4v16H3zM10 4v16M13 5l4-1 4 15-4 1z',
+  bookmark:'M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4Z',
+  key:'M13 11a5 5 0 1 0-1-4L2 17v4h4v-3h3v-3zM17 7h.1',
+  lock:'M7 10V7a5 5 0 0 1 10 0v3M6 10h12q2 0 2 2v7q0 2-2 2H6q-2 0-2-2v-7q0-2 2-2ZM12 15v2',
+  plus:'M5 12h14M12 5v14', close:'M6 6l12 12M6 18 18 6',
+  next:'M9 5l7 7-7 7',back:'M15 5l-7 7 7 7',
+  arrow:'M4 12h16M13 5l7 7-7 7',
+  search:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
+  list:'M4 5h1m4 0h12M4 12h1m4 0h12M4 19h1m4 0h12',
+  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  expand:'M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5',
+  shrink:'M4 9h5V4M15 4v5h5M4 15h5v5M15 20v-5h5',
+  eye:'M2 12Q12-3 22 12 12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  hide:'M3 3l18 18M7 7q-3 2-5 5 5 8 14 6M10 5q7-1 12 7l-2 3',
+  note:'M14 5H5v16h15v-9M10 15l1-4 9-9 3 3-9 9z',
+};
+function icon(name) {
+  return `<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="${drawings[name]}"/></svg>`;
 }
-
-// Gentle 3D tilt that follows the pointer — mouse/trackpad only, and never
-// when the reader has asked the OS for reduced motion.
-const canTilt =
-  !!window.matchMedia &&
-  matchMedia('(hover: hover) and (pointer: fine)').matches &&
-  !matchMedia('(prefers-reduced-motion: reduce)').matches;
-function addTilt(card) {
-  if (!canTilt) return;
-  card.addEventListener('pointermove', (e) => {
-    const r = card.getBoundingClientRect();
-    const x = (e.clientX - r.left) / r.width - 0.5;
-    const y = (e.clientY - r.top) / r.height - 0.5;
-    card.style.setProperty('--tilt-x', `${(-y * 8).toFixed(2)}deg`);
-    card.style.setProperty('--tilt-y', `${(x * 10).toFixed(2)}deg`);
-    card.style.setProperty('--shine-x', `${((x + 0.5) * 100).toFixed(1)}%`);
-    card.style.setProperty('--shine-y', `${((y + 0.5) * 100).toFixed(1)}%`);
-    card.classList.add('is-tilting');
-  });
-  card.addEventListener('pointerleave', () => {
-    card.classList.remove('is-tilting');
-    card.style.removeProperty('--tilt-x');
-    card.style.removeProperty('--tilt-y');
-  });
+document.querySelectorAll('[data-icon]').forEach(el => el.innerHTML = icon(el.dataset.icon));
+function revealKey(on) {
+  passwordInput.type = on ? 'text' : 'password';
+  $('reveal').innerHTML = icon(on ? 'hide' : 'eye');
+  $('reveal').setAttribute('aria-label', on ? 'Hide key' : 'Show key');
 }
+$('reveal').onclick = () => revealKey(passwordInput.type === 'password');
+$('import-btn').onclick = () => $('import-sheet').showModal();
+$('import-close').onclick = () => $('import-sheet').close();
+$('pick-file').onclick = () => { $('import-sheet').close(); epubInput.click(); };
 
-function bookCard(book) {
+// Original two-colour jackets. The title always has a separate, unclipped list view.
+const inks = [
+  ['#1d4743','#ffe9bd','#ec9058'], ['#b6492f','#fff1cc','#ffb464'],
+  ['#edcd91','#402b23','#a43f2a'], ['#343958','#f9e9d6','#b6b5db'],
+  ['#712f3b','#ffebc9','#ed967c'], ['#b9c8ab','#172e25','#386655'],
+  ['#263f5d','#ffe7be','#edaa54'], ['#784627','#fff0c8','#f3a759']
+];
+function designFor(book) {
+  const i = allBooks().findIndex(b => b.id === book.id);
+  return i < 0 ? 0 : i;
+}
+function jacketStyle(i) {
+  const [cover, type, accent] = inks[i % inks.length];
+  return `--cover:${cover};--type:${type};--foil:${accent}`;
+}
+function engraving(i) {
+  const repeat = (n, f) => Array.from({length:n}, (_,k)=>f(k)).join('');
+  let art;
+  switch(i % 6) {
+    case 0: // classical column
+      art = `<path d="M20 15h60M23 19h54M28 34h44M32 38h36M30 76h40M26 80h48" stroke-width="2"/>
+        <path d="M38 28c0-10-21-10-15 1 4 7 14 0 8-3M62 28c0-10 21-10 15 1-4 7-14 0-8-3M34 23h32M38 28h24"/>
+        ${repeat(7,k=>`<path d="M${35+k*5} 40v34"/>`)}`;
+      break;
+    case 1: // rising sun
+      art = `<circle cx="50" cy="44" r="16" fill="var(--type)" stroke="none"/>${repeat(37,k=>`<path d="M50 23V${k%2?10:3}" transform="rotate(${k*5-90} 50 44)"/>`)}
+        <path d="M4 45h92v22H4z" fill="var(--cover)" stroke="none"/>${repeat(8,k=>`<path d="M${6+k*5} ${45+k*5}h${88-10*k}" stroke-width="2"/>`)}`;
+      break;
+    case 2: art = repeat(12,k=>`<ellipse cx="50" cy="44" rx="17" ry="40" transform="rotate(${15*k} 50 44)"/>`); break;
+    case 3: art = repeat(11,k=>`<path d="M${10+3*k} 80V42a${40-3*k} ${40-3*k} 0 0 1 ${80-6*k} 0v38"/>`); break;
+    case 4: art = repeat(18,k=>`<path d="M5 ${25+k*3}Q30 ${k*3-12} 50 ${25+k*3}T95 ${25+k*3}"/>`);break;
+    default: art = repeat(10,k=>`<rect x="20" y="14" width="60" height="60" transform="rotate(${k*9} 50 44)"/>`);
+  }
+  return `<svg class="engraving" aria-hidden="true" viewBox="0 0 100 88" fill="none" stroke="var(--foil)" stroke-width="1.3">${art}</svg>`;
+}
+function coverArt(book) {
+  const i=designFor(book);
+  // Never bundle private titles with the public artwork.
+  const index=library?.books.filter(b=>b.kind!=='full').findIndex(b=>b.id===book.id) ?? -1;
+  if(index<0 || index>8) {
+    const full=library?.books.filter(b=>b.kind==='full' && (!b.shelf || b.shelf==='Full books')).findIndex(b=>b.id===book.id) ?? -1;
+    if(full<0 || full>=16) return engraving(i);
+    const offsets=[0.9,33.65,66.35,99.1];
+    return `<span aria-hidden="true" class="illustration collection" style="background-position:${offsets[full%4]}% ${offsets[Math.floor(full/4)]}%"></span>`;
+  }
+  return `<span aria-hidden="true" class="illustration" style="background-position:${[0.8,50,99.2][index%3]}% ${[0.8,50,99.2][Math.floor(index/3)]}%"></span>`;
+}
+function bookCard(book, preview=false) {
   const card = document.createElement('div');
   card.className = 'book-card' + (book.local ? ' is-local' : '');
-  card.style.background = book.cover;
-  card.tabIndex = 0;
-  card.setAttribute('role', 'button');
-  card.setAttribute('aria-label', `Open ${book.title}`);
-  const pct = bookProgress(book);
-  const status =
-    pct >= 100 ? '<span class="book-status is-done">✓ Finished</span>'
-    : pct > 0 ? `<span class="book-status">${pct}% read</span>`
-    : '<span class="book-status is-new">New</span>';
-
-  card.innerHTML = `
-    <div class="book-cover-content">
-      <h3>${escapeHtml(book.title)}</h3>
-      ${book.subtitle ? `<p class="book-subtitle">${escapeHtml(book.subtitle)}</p>` : ''}
-    </div>
-    <div class="book-foot">
-      <p class="book-author">${escapeHtml(book.author || '')}</p>
-      <p class="book-meta"><span>⏱ ${formatDuration(readingMinutes(book))}</span>${status}</p>
-    </div>
-    ${pct > 0 ? `<div class="book-progress"><span style="width:${pct}%"></span></div>` : ''}
-    <span class="book-shine" aria-hidden="true"></span>
-  `;
-  const open = () => openBook(book);
-  card.addEventListener('click', open);
-  card.addEventListener('keydown', (e) => {
-    if (e.target !== card) return;
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
-  });
-  if (book.local) addRemoveControl(card, book);
-  addTilt(card);
+  const i=designFor(book), pct=bookProgress(book);
+  const meta = pct >= 100 ? 'Finished' : pct > 0 ? `${pct}% read` : formatDuration(readingMinutes(book));
+  const title = escapeHtml(book.title);
+  const length = book.title.length;
+  const subtitle = book.subtitle || book.author || '';
+  card.innerHTML = `<button class="open-book" type="button" aria-label="Open ${title}" title="${title}">
+    <span class="jacket" style="${jacketStyle(i)}">
+      <span class="jacket-title" style="--size:${length>45?9:length>23?11.5:length>12?14:16}cqi">${title}</span>
+      ${coverArt(book)}
+    </span>
+    <span class="details"><strong>${title}</strong><span>${escapeHtml(subtitle)}</span>
+      <small>${pct>0?'<i></i>':''}${meta}</small>
+    </span>
+    </button>`;
+  card.querySelector('.open-book').onclick = () => openBook(book);
+  if (book.local && !preview) addRemoveControl(card,book);
+  if (book.src) card.dataset.src=book.src;
+  if (!preview) card.dataset.match = [book.title,book.author,book.subtitle].join(' ').toLowerCase();
   return card;
 }
+
+let view='home', filterShelf='', listMode=loadJson('lib_list_v1',false);
+const navTitles = {home:'Reading Room',catalog:'Library',saved:'Saved'};
+const scroller = $('library-body');
+function switchView(next, shelf='') {
+  view=next;
+  $('view-title').textContent=navTitles[view];
+  for(const key of Object.keys(navTitles)) $(key+'-view').hidden = key!==view;
+  document.querySelectorAll('[data-view]').forEach(b=>{
+    if(b.dataset.view===view) b.setAttribute('aria-current','page');
+    else b.removeAttribute('aria-current');
+  });
+  if(view==='catalog') {
+    filterShelf=shelf;
+    $('filter').value='';
+    applyFilters();
+  }
+  if(view==='saved') renderSaved();
+  scroller.scrollTop=0;
+}
+document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>switchView(b.dataset.view));
+function updateLayout() {
+  $('catalog-view').classList.toggle('is-list',listMode);
+  $('layout').innerHTML = icon(listMode?'grid':'list');
+  $('layout').setAttribute('aria-label',listMode?'Show covers':'Show list');
+}
+$('layout').onclick=()=>{
+  listMode=!listMode;
+  saveJson('lib_list_v1',listMode);
+  updateLayout();
+  scroller.scrollTop=0;
+};
+function applyFilters() {
+  const q=$('filter').value.trim().toLowerCase();
+  let count=0;
+  for (const grid of $('catalog-view').querySelectorAll('.book-grid')) {
+    const section=grid.parentElement;
+    const label=section.querySelector('h2').textContent;
+    const active=!filterShelf || filterShelf===label;
+    let hits=0;
+    for (const card of grid.children) {
+      card.hidden=!card.dataset.match.includes(q);
+      if (!card.hidden) hits++;
+    }
+    section.hidden=!active || (!hits && !(section===deviceShelf && !q && filterShelf===label));
+    if(active) count+=hits;
+  }
+  for(const b of $('filters').children) b.setAttribute('aria-pressed',String(b.dataset.name===filterShelf));
+  const activeChip=$('filters').querySelector('[aria-pressed="true"]');
+  if (activeChip && !activeChip.offsetParent?.hidden) {
+    const bar=$('filters');
+    if(activeChip.offsetLeft<bar.scrollLeft || activeChip.offsetLeft+activeChip.offsetWidth>bar.scrollLeft+bar.clientWidth)
+      bar.scrollLeft=Math.max(0,activeChip.offsetLeft-20);
+  }
+  $('no-results').hidden=!!count || !deviceShelf.hidden;
+  const full=library.books.filter(b=>b.kind==='full').length;
+  libraryCount.textContent=`${count} book${count===1?'':'s'}` + (!q && !filterShelf && full ? ` · ${full} full book${full===1?'':'s'}` : '');
+}
+$('filter').oninput=()=>{applyFilters(); scroller.scrollTop=0;};
+// Check the existing ciphertext cache, without downloading a single book.
+async function refreshDownloads() {
+  if (!('caches' in window)) return;
+  try {
+    const cache=await caches.open('library-data-v1');
+    const hits=new Set((await cache.keys()).map(r=>r.url));
+    for(const card of libraryScreen.querySelectorAll('[data-src]')) {
+      const ready=hits.has(new URL(card.dataset.src,location.href).href);
+      const target=card.querySelector('small');
+      if(!target || !ready || target.querySelector('svg')) continue;
+      target.insertAdjacentHTML('beforeend',icon('download'));
+      target.title='Text available offline';
+      card.querySelector('button').setAttribute('aria-description','Text available offline');
+    }
+  } catch { /* Reading stays available when the browser blocks cache access. */ }
+}
+function renderShelves() {
+  const groups=new Map([['Your shelf',[]]]);
+  for(const book of library.books){
+    const label=book.kind==='full' ? book.shelf || 'Full books' : 'Your shelf';
+    if(!groups.has(label)) groups.set(label,[]);
+    groups.get(label).push(book);
+  }
+  groups.set('On this device',localBooks);
+  const rows=$('home-rows'), filters=$('filters');
+  rows.replaceChildren(); filters.replaceChildren();
+  const options=['', ...Array.from(groups.keys()).filter(k=>groups.get(k).length || k==='On this device')];
+  if (!options.includes(filterShelf)) filterShelf='';
+  for (const label of options) {
+    const chip=document.createElement('button');
+    chip.dataset.name=label;
+    chip.textContent=label||'All';
+    chip.onclick=()=>{filterShelf=label;applyFilters();scroller.scrollTop=0;};
+    filters.append(chip);
+    const books=groups.get(label);
+    if(!books?.length) continue;
+    const row=document.createElement('section');
+    row.innerHTML=`<div class="row-title"><h2>${escapeHtml(label)}</h2><button>See all ${icon('next')}</button></div><div class="rail"></div>`;
+    row.querySelector('button').onclick=()=>switchView('catalog',label);
+    const rail=row.querySelector('.rail');
+    books.slice(0,8).forEach(book=>rail.append(bookCard(book,true)));
+    rows.append(row);
+  }
+  updateLayout();
+  applyFilters();
+  if(view==='saved') renderSaved();
+}
+function renderContinue() {
+  const books=allBooks();
+  continueEl.hidden=!books.length;
+  if(!books.length) return;
+  const history=shelfHistory || readingHistory();
+  const recent=books.filter(b=>history[b.id]?.page>0 && bookProgress(b)<100)
+    .sort((a,b)=>(history[b.id].at || 0)-(history[a.id].at || 0))[0];
+  const day=new Date();
+  const pool=books.filter(b=>!b.src && !b.local && !history[b.id]?.page);
+  const book=recent || pool[Math.floor(Date.UTC(day.getFullYear(),day.getMonth(),day.getDate())/86400000)%pool.length] || books[0];
+  const pct=bookProgress(book);
+  let chapter=recent && !history[book.id].pdf ? chapterNameForAnchor(book,history[book.id].anchor) : '';
+  if (chapter && chapter.toLowerCase()===book.title.toLowerCase()) chapter='';
+  if (recent && history[book.id].pdf) chapter=`Original PDF · Page ${history[book.id].page+1} of ${history[book.id].total}`;
+  const meta=recent ? `${pct}% read${history[book.id].pdf?'':' · '+formatDuration(Math.max(1,Math.round(readingMinutes(book)*(1-pct/100))))+' left'}` : formatDuration(readingMinutes(book))+' read';
+  continueEl.innerHTML=`<button class="feature">
+    <span class="print"></span>
+    <span class="feature-body">
+      <span class="eyebrow">${recent?'Continue reading':'Today’s pick'}</span>
+      <strong>${escapeHtml(book.title)}</strong>
+      <span class="hint">${escapeHtml(chapter || book.subtitle || book.author || '')}</span>
+      <span class="feature-foot">${recent?'Resume':'Start reading'} ${icon('arrow')}<small>${meta}</small></span>
+      ${recent?`<span class="meter"><span style="width:${pct}%"></span></span>`:''}
+    </span></button>`;
+  continueEl.firstElementChild.onclick=()=>openBook(book);
+}
+function renderSaved() {
+  const root=$('saved-items');
+  root.replaceChildren();
+  const entries=[];
+  for (const book of allBooks()) {
+    const marks=getMarks(book.id);
+    for (const mark of marks.bookmarks) entries.push({book,...mark});
+    for (const [anchor,note] of Object.entries(marks.notes)) entries.push({book,anchor,...note});
+  }
+  if (!entries.length) {
+    root.innerHTML=`<div class="blank">${icon('bookmark')}<h2>Keep your place</h2><p>Tap the bookmark in a book or write a note in Marks. Both will appear here.</p><button class="primary">Browse library</button></div>`;
+    root.querySelector('button').onclick=()=>switchView('catalog');
+  }
+  for(const {book,anchor,text,at} of entries.sort((a,b)=>b.at-a.at)) {
+    const btn=document.createElement('button');
+    const heading=chapterNameForAnchor(book,anchor);
+    const label=heading?.toLowerCase()===book.title.toLowerCase()
+      ? 'Opening section' : heading || anchor.replace(/[-_]/g,' ');
+    btn.className='saved-item';
+    btn.innerHTML=`${icon(text?'note':'bookmark')}<span><small>${text?'Note':'Bookmark'} · ${new Date(at).toLocaleDateString(undefined,{day:'numeric',month:'short'})}</small><strong>${escapeHtml(book.title)}</strong><span>${escapeHtml(text||label)}</span></span>${icon('next')}`;
+    btn.onclick=()=>openAtSection(book,anchor);
+    root.append(btn);
+  }
+}
+async function openAtSection(book,anchor) {
+  if(!await ensureBookHtml(book)) return;
+  if(hasPdfView() && pdfRemembered(book)) rememberPdfMode(book,false);
+  await openBook(book);
+  if (currentBook!==book || !pageFlip || readerScreen.hidden) return;
+  if (typeof headingIdMap[anchor]!=='number') {showToast('Section unavailable. Opening your last page.'); return;}
+  pageFlip.turnToPage(headingIdMap[anchor]);
+  const page=headingIdMap[anchor], total=pageFlip.getPageCount();
+  pageSlider.value=page;
+  updatePageIndicator(page,total);
+  updateBookmarkButton();
+  savePosition(book.id,page,total);
+}
+
+
 
 // Each rebuild that changes a book gives it a new file name, so old cached
 // ciphertext would pile up on the phone forever. Once per unlock, drop cached
@@ -576,20 +765,21 @@ async function pruneBookCache() {
   if (!library || prunedFor === library || !('caches' in window)) return;
   prunedFor = library;
   try {
-    const keep = new Set(library.books.filter((b) => b.src).map((b) => new URL(b.src, location.href).pathname));
-    for (const name of await caches.keys()) {
-      const cache = await caches.open(name);
-      for (const req of await cache.keys()) {
-        const p = new URL(req.url).pathname;
-        if (p.includes('/data/books/') && !keep.has(p)) await cache.delete(req);
-      }
+    const keep = new Set(library.books.flatMap(book => [book.src,book.pdf])
+      .filter(Boolean).map(url => new URL(url,location.href).href));
+    const prefix = new URL('data/books/',location.href).href;
+    const cache = await caches.open('library-data-v1');
+    for (const req of await cache.keys()) {
+      if (req.url.startsWith(prefix) && !keep.has(req.url)) await cache.delete(req);
     }
   } catch {
     /* cache cleanup is best-effort */
   }
 }
 
+let shelfHistory;
 function renderLibrary() {
+  shelfHistory=readingHistory();
   if (!localLoaded) loadLocalBooks();
   pruneBookCache();
   renderContinue();
@@ -635,11 +825,9 @@ function renderLibrary() {
     // With no device-only books the section shrinks to one small link.
     if (deviceShelf) deviceShelf.classList.toggle('is-empty', localBooks.length === 0);
   }
-  const n = library.books.length - fullBooks.length;
-  libraryCount.textContent =
-    (n === 1 ? '1 volume in the library' : `${n} volumes in the library`) +
-    (fullBooks.length ? ` · ${fullBooks.length} full book${fullBooks.length === 1 ? '' : 's'}` : '') +
-    (localBooks.length ? ` · ${localBooks.length} on this device` : '');
+  renderShelves();
+  shelfHistory=null;
+  refreshDownloads();
 }
 
 // ------------------------------------------------------------
@@ -701,6 +889,7 @@ if (epubInput) {
       localBooks = localBooks.filter((b) => b.id !== book.id).concat(book);
       sectionCache.delete(book.id);
       renderLibrary();
+      switchView('catalog', 'On this device');
       showToast(`Added “${book.title}” to this device`);
     } catch (err) {
       console.error(err);
@@ -738,7 +927,7 @@ function ensureBookHtml(book) {
 
 async function loadBookHtml(book) {
   if (!libraryKey) return false;
-  showLoading('Opening book…');
+  showLoading(`Loading ${book.title}…`);
   try {
     const res = await fetch(book.src);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -794,7 +983,7 @@ async function openBookNow(book) {
   }
   // Layout can take a moment on a large book: show the loader and let it paint.
   const session = readerSession;
-  showLoading('Laying out pages…');
+  showLoading('Preparing pages…');
   await nextPaint();
   if (session !== readerSession) return; // left the reader before layout began
   try {
@@ -821,8 +1010,9 @@ function nextPaint() {
 // holding the reader's place. Capture `restoreTo` before calling.
 async function repaginate(restoreTo) {
   if (!currentBook) return;
-  showLoading('Laying out pages…');
+  showLoading('Preparing pages…');
   await nextPaint();
+  if (readerScreen.hidden || !currentBook || (hasPdfView() && isPdfMode())) { hideLoading(); return; }
   const gen = layoutGen + 1;
   try {
     await initFlipbook(currentBook, restoreTo);
@@ -849,21 +1039,17 @@ function currentAnchorState() {
 // long they are tiring to read on a big monitor.
 const PAGE_MAX_W = 680;
 function computePageSize(stage) {
-  const stageW = Math.max(stage.clientWidth - 12, 260);
-  const stageH = Math.max(stage.clientHeight - 12, 360);
-  // Arrow buttons are hidden on phones and in full-screen mode; only reserve
-  // room for them when they are actually on screen.
-  const arrows = (prevBtn.offsetWidth || 0) + (nextBtn.offsetWidth || 0);
-  const availW = Math.max(stageW - (arrows ? arrows + 24 : 0), 260);
-
+  const stageW = Math.max(stage.clientWidth, 260);
+  const stageH = Math.max(stage.clientHeight - 4, 150);
+  const availW = stageW;
   let pageW, pageH;
   if (isSpread(stage)) {
     pageH = stageH;
-    pageW = Math.min(availW / 2, pageH * 0.78, PAGE_MAX_W);
+    pageW = Math.min(availW / 2, PAGE_MAX_W);
     if (pageW < pageH * 0.55) pageH = pageW / 0.55; // very narrow: keep a book shape
   } else {
     pageH = stageH;
-    pageW = Math.min(availW, PAGE_MAX_W, pageH * 0.85); // landscape phone: don't go wider than tall
+    pageW = Math.min(availW, PAGE_MAX_W);
     if (pageW < pageH * 0.42) pageH = pageW / 0.42;
   }
   return { pageW: Math.floor(pageW), pageH: Math.floor(Math.min(pageH, stageH)) };
@@ -871,7 +1057,7 @@ function computePageSize(stage) {
 
 // Two-page spread once there is room for two comfortably wide pages.
 function isSpread(stage) {
-  return stage.clientWidth >= 760 && stage.clientWidth / Math.max(stage.clientHeight, 1) > 1.05;
+  return stage.clientWidth >= 760 && stage.clientHeight >= 480 && stage.clientWidth / Math.max(stage.clientHeight, 1) > 1.05;
 }
 
 // paginateHtmlForBox() lives in assets/js/paginate.js (loaded before this
@@ -884,7 +1070,7 @@ function isSpread(stage) {
 // library key like everything else stored, so no plain text sits on disk.
 // ------------------------------------------------------------
 const LAYOUT_CACHE = 'library-layout-v1';
-const LAYOUT_VERSION = 3;      // bump when paginate.js output changes
+const LAYOUT_VERSION = 4;      // bump when paginate.js output changes
 const LAYOUT_MIN_CHARS = 150000;
 const LAYOUT_KEEP = 8;         // most recent books kept
 let layoutGen = 0;
@@ -970,9 +1156,9 @@ async function initFlipbook(book, restoreTo) {
   // bigger, easier text instead of the same small text and empty space.
   // ~26 page-widths per em keeps lines around 50–65 characters.
   const rootStyle = document.documentElement.style;
-  rootStyle.setProperty('--page-font', `${Math.min(21, Math.max(16, pageW / 26)).toFixed(2)}px`);
-  rootStyle.setProperty('--page-pad-x', `${Math.round(Math.min(56, Math.max(18, pageW * 0.075)))}px`);
-  rootStyle.setProperty('--page-pad-y', `${Math.round(Math.min(52, Math.max(20, pageH * 0.05)))}px`);
+  rootStyle.setProperty('--page-font', `${Math.min(21, Math.max(18, pageW / 26)).toFixed(2)}px`);
+  rootStyle.setProperty('--page-pad-x', `${Math.round(Math.min(56, Math.max(18, pageW * 0.061)))}px`);
+  rootStyle.setProperty('--page-pad-y', `${Math.round(Math.min(52, Math.max(10, pageH * 0.029)))}px`);
 
   // Read padding from CSS by inspecting a temporary .page element
   const sample = document.createElement('div');
@@ -990,7 +1176,7 @@ async function initFlipbook(book, restoreTo) {
   sample.remove();
 
   const contentW = Math.max(pageW - padLeft - padRight, 200);
-  const contentH = Math.max(pageH - padTop - padBottom, 300);
+  const contentH = Math.max(pageH - padTop - padBottom, 110);
 
   // Paginate in slices (the page stays responsive and the loader shows
   // progress), or reuse this device's cached layout for a big book.
@@ -1002,7 +1188,7 @@ async function initFlipbook(book, restoreTo) {
   if (!pageHtml) {
     pageHtml = await paginateHtmlForBoxAsync(
       book.html || '', contentW, contentH,
-      (p) => { if (gen === layoutGen) loadingText.textContent = `Laying out pages… ${Math.round(p * 100)}%`; },
+      (p) => { if (gen === layoutGen) loadingText.textContent = `Preparing pages… ${Math.round(p * 100)}%`; },
       () => gen !== layoutGen
     );
     if (!pageHtml || gen !== layoutGen) return false; // superseded by a newer layout
@@ -1019,7 +1205,7 @@ async function initFlipbook(book, restoreTo) {
     fb.id = 'flipbook';
     fb.className = 'flipbook';
     fb.setAttribute('role', 'document');
-    stage.insertBefore(fb, document.getElementById('next-page'));
+    stage.appendChild(fb);
   }
   fb.innerHTML = '';
 
@@ -1036,8 +1222,11 @@ async function initFlipbook(book, restoreTo) {
   const front = document.createElement('div');
   front.className = 'page page-cover page-cover-top';
   front.dataset.density = 'hard';
+  // PageFlip resets inline styles on each leaf. Inherit the book inks from its parent.
+  fb.style.cssText = jacketStyle(designFor(book));
   front.innerHTML = `
     <div class="page-content">
+      ${coverArt(book)}
       <h1>${escapeHtml(book.title)}</h1>
       ${book.subtitle ? `<p class="cover-subtitle">${escapeHtml(book.subtitle)}</p>` : ''}
       ${book.author ? `<p class="cover-author">— ${escapeHtml(book.author)}</p>` : ''}
@@ -1076,8 +1265,8 @@ async function initFlipbook(book, restoreTo) {
   back.dataset.density = 'hard';
   back.innerHTML = `
     <div class="page-content">
-      <h1>~ Fin ~</h1>
-      <p class="cover-subtitle">Job is not done. Especially when you start winning.</p>
+      <h1>The End</h1>
+      <p class="cover-subtitle">${escapeHtml(book.title)}</p>
     </div>
   `;
   frag.appendChild(back);
@@ -1094,10 +1283,10 @@ async function initFlipbook(book, restoreTo) {
     size: 'fixed',
     minWidth: 240,
     maxWidth: 900,
-    minHeight: 380,
+    minHeight: 140,
     maxHeight: 1300,
     drawShadow: true,
-    flippingTime: 700,
+    flippingTime: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 1 : 390,
     showCover: true,
     mobileScrollSupport: false,
     swipeDistance: 30,
@@ -1134,7 +1323,9 @@ async function initFlipbook(book, restoreTo) {
   pageSlider.value = startPage;
   updatePageIndicator(startPage, total);
 
+  const instance = pageFlip;
   pageFlip.on('flip', (e) => {
+    if (instance !== pageFlip || readerScreen.hidden) return;
     pageSlider.value = e.data;
     updatePageIndicator(e.data, total);
     if (currentBook) savePosition(currentBook.id, e.data, total);
@@ -1150,7 +1341,7 @@ function updatePageIndicator(current, total) {
   const pct = total > 1 ? Math.round((current / (total - 1)) * 100) : 0;
   if (progressPct) progressPct.textContent = `${pct}%`;
   if (readProgressBar) readProgressBar.style.width = `${pct}%`;
-  if (readerChapter) readerChapter.textContent = chapterAt[current] || '';
+  if (readerChapter) readerChapter.textContent = chapterAt[current]?.toLowerCase() === currentBook?.title.toLowerCase() ? '' : chapterAt[current] || '';
   pageSlider.style.setProperty('--fill', `${pct}%`);
 }
 
@@ -1158,16 +1349,21 @@ backBtn.addEventListener('click', () => {
   closePanel();
   setSettingsOpen(false);
   setImmersive(false);
+  clearTimeout(resizeTimer);
   layoutGen++;      // cancel a layout still in progress…
   readerSession++;  // …or one that hasn't started yet
   if (hasPdfView()) exitPdfMode(true);
   hideLoading();
+  const scroll = scroller.scrollTop;
+  const rails = Array.from(document.querySelectorAll('.rail'),r=>r.scrollLeft);
   if (library) renderLibrary(); // refresh progress + "continue reading"
   if (pageFlip) {
     try { pageFlip.destroy(); } catch {}
     pageFlip = null;
   }
   showScreen('library');
+  scroller.scrollTop = scroll;
+  document.querySelectorAll('.rail').forEach((r,i)=>r.scrollLeft=rails[i]||0);
 });
 
 // Intercept TOC / in-book anchor clicks → flip to the target page instead of
@@ -1191,8 +1387,13 @@ document.addEventListener('click', (e) => {
   }
 }, true);
 
-prevBtn.addEventListener('click', () => pageFlip && pageFlip.flipPrev());
-nextBtn.addEventListener('click', () => pageFlip && pageFlip.flipNext());
+function turnPage(dir) {
+  if (hasPdfView() && isPdfMode()) return pdfStep(dir);
+  if (!pageFlip) return;
+  if (dir>0) pageFlip.flipNext(); else pageFlip.flipPrev();
+}
+prevBtn.addEventListener('click', () => turnPage(-1));
+nextBtn.addEventListener('click', () => turnPage(1));
 
 // ------------------------------------------------------------
 // Side panel — contents, bookmarks/notes, search
@@ -1227,16 +1428,23 @@ function goToAnchor(anchor) {
 
 function openPanel(tab) {
   if (!currentBook) return;
+  toastEl.hidden=true;
+  setSettingsOpen(false);
   sidePanel.hidden = false;
   panelBackdrop.hidden = false;
   // The PDF view only has Contents (the PDF's own bookmarks).
   if (hasPdfView() && isPdfMode()) tab = 'contents';
   if (tab) selectTab(tab);
   else renderActiveTab();
+  syncSheets();
+  sidePanel.querySelector('.panel-body').scrollTop=0;
+  panelClose.focus({preventScroll:true});
 }
 function closePanel() {
   sidePanel.hidden = true;
   panelBackdrop.hidden = true;
+  syncSheets();
+  if (sidePanel.contains(document.activeElement)) panelBtn.focus({preventScroll:true});
 }
 
 function activeTab() {
@@ -1246,7 +1454,9 @@ function activeTab() {
 function selectTab(name) {
   document.querySelectorAll('.panel-tab').forEach((b) => {
     b.classList.toggle('is-active', b.dataset.tab === name);
+    b.setAttribute('aria-selected',String(b.dataset.tab===name));
   });
+  sidePanel.querySelector('.panel-body').scrollTop=0;
   tabContents.hidden = name !== 'contents';
   tabMarks.hidden = name !== 'marks';
   tabSearch.hidden = name !== 'search';
@@ -1324,7 +1534,7 @@ function renderMarks() {
     t.textContent = `Bookmarks (${bm.length})`;
     marksList.appendChild(t);
     for (const b of bm) {
-      marksList.appendChild(entryButton(labelFor(b.anchor), '☆ bookmarked', () => goToAnchor(b.anchor)));
+      marksList.appendChild(entryButton(labelFor(b.anchor), 'Bookmarked', () => goToAnchor(b.anchor)));
     }
   }
 
@@ -1342,7 +1552,7 @@ function renderMarks() {
   if (!bm.length && !noteEntries.length) {
     const p = document.createElement('p');
     p.className = 'panel-empty';
-    p.textContent = 'No bookmarks or notes yet. Use ☆ in the header to bookmark, or write a note above.';
+    p.textContent = 'No bookmarks or notes yet. Use the bookmark button to bookmark, or write a note above.';
     marksList.appendChild(p);
   }
 }
@@ -1352,7 +1562,9 @@ function updateBookmarkButton() {
   const here = currentSectionAnchor();
   const marks = getMarks(currentBook.id);
   const on = !!here && marks.bookmarks.some((b) => b.anchor === here);
-  bookmarkBtn.textContent = on ? '★' : '☆';
+  bookmarkBtn.innerHTML = icon('bookmark');
+  bookmarkBtn.setAttribute('aria-pressed',String(on));
+  bookmarkBtn.setAttribute('aria-label',on?'Remove bookmark':'Bookmark this section');
   bookmarkBtn.classList.toggle('is-marked', on);
   bookmarkBtn.title = on ? 'Remove bookmark' : 'Bookmark this section';
 }
@@ -1360,13 +1572,13 @@ function updateBookmarkButton() {
 bookmarkBtn.addEventListener('click', () => {
   if (!currentBook) return;
   const here = currentSectionAnchor();
-  if (!here) return;
+  if (!here) { showToast('This page has no section to save.'); return; }
   const marks = getMarks(currentBook.id);
   const idx = marks.bookmarks.findIndex((b) => b.anchor === here);
   if (idx >= 0) marks.bookmarks.splice(idx, 1);
   else marks.bookmarks.push({ anchor: here, at: Date.now() });
   setMarks(currentBook.id, marks);
-  showToast(idx >= 0 ? 'Bookmark removed' : `★ Bookmarked: ${labelFor(here)}`);
+  showToast(idx >= 0 ? 'Bookmark removed' : 'Bookmark saved');
   updateBookmarkButton();
   if (!sidePanel.hidden && activeTab() === 'marks') renderMarks();
 });
@@ -1374,7 +1586,7 @@ bookmarkBtn.addEventListener('click', () => {
 noteSave.addEventListener('click', () => {
   if (!currentBook) return;
   const here = currentSectionAnchor();
-  if (!here) return;
+  if (!here) { showToast('This page has no section to save.'); return; }
   const marks = getMarks(currentBook.id);
   const text = noteText.value.trim();
   if (text) marks.notes[here] = { text, at: Date.now() };
@@ -1387,7 +1599,7 @@ noteSave.addEventListener('click', () => {
 noteDelete.addEventListener('click', () => {
   if (!currentBook) return;
   const here = currentSectionAnchor();
-  if (!here) return;
+  if (!here) { showToast('This page has no section to save.'); return; }
   const marks = getMarks(currentBook.id);
   delete marks.notes[here];
   setMarks(currentBook.id, marks);
@@ -1464,7 +1676,7 @@ function renderSearch() {
         if (sameBook && h.anchor) goToAnchor(h.anchor);
         else if (h.anchor) {
           closePanel();
-          openBook(book).then(() => setTimeout(() => goToAnchor(h.anchor), 60));
+          openAtSection(book,h.anchor);
         }
       });
       searchResults.appendChild(btn);
@@ -1504,10 +1716,33 @@ themeBtn.addEventListener('click', () => {
   applyPageTheme();
 });
 
+function fitKeyboard() {
+  const viewport=window.visualViewport;
+  if(!viewport) return;
+  const inset=viewport.scale===1 ? Math.max(0,window.innerHeight-viewport.height-viewport.offsetTop) : 0;
+  document.documentElement.style.setProperty('--keyboard',inset+'px');
+}
+window.visualViewport?.addEventListener('resize',fitKeyboard);
+window.visualViewport?.addEventListener('scroll',fitKeyboard);
+
+function syncSheets() {
+  const shown=!settingsPop.hidden || !sidePanel.hidden;
+  for (const child of readerScreen.children) {
+    if (![settingsPop,sidePanel,panelBackdrop,$('settings-shade')].includes(child)) child.inert=shown;
+  }
+}
+$('settings-done').onclick=()=>setSettingsOpen(false);
+$('settings-shade').onclick=()=>setSettingsOpen(false);
 // Reading settings popover
 function setSettingsOpen(open) {
   if (!settingsPop) return;
+  if (open) toastEl.hidden=true;
+  if(open && !sidePanel.hidden) closePanel();
   settingsPop.hidden = !open;
+  $('settings-shade').hidden = !open;
+  syncSheets();
+  if(open) $('settings-done').focus({preventScroll:true});
+  else if(settingsPop.contains(document.activeElement)) settingsBtn.focus({preventScroll:true});
   settingsBtn.setAttribute('aria-expanded', String(open));
 }
 if (settingsBtn) {
@@ -1554,11 +1789,14 @@ pageSlider.addEventListener('input', (e) => {
   if (hasPdfView() && isPdfMode()) { pdfGoToPage(parseInt(e.target.value, 10) + 1); return; }
   if (!pageFlip) return;
   const target = parseInt(e.target.value, 10);
-  pageFlip.flip(target);
+  pageFlip.turnToPage(target);
+  updatePageIndicator(target,pageFlip.getPageCount());
+  savePosition(currentBook.id,target,pageFlip.getPageCount());
+  updateBookmarkButton();
 });
 
 document.addEventListener('keydown', (e) => {
-  if (readerScreen.hidden) return;
+  if (readerScreen.hidden || (!loadingOverlay.hidden && e.key !== 'Escape')) return;
   const typing = e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA';
   if (e.key === 'Escape') {
     // Escape backs out one layer at a time: panel first, then the reader.
@@ -1568,7 +1806,7 @@ document.addEventListener('keydown', (e) => {
     else backBtn.click();
     return;
   }
-  if (typing || !sidePanel.hidden) return;
+  if (typing || !sidePanel.hidden || !settingsPop.hidden) return;
   const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
   const k = (e.key || '').toLowerCase();
   if (plain && k === 'f') { e.preventDefault(); setImmersive(!immersive); return; }
@@ -1629,7 +1867,8 @@ function setImmersive(on) {
   immersive = on;
   readerScreen.classList.toggle('is-immersive', on);
   fullscreenBtn.setAttribute('aria-pressed', String(on));
-  fullscreenBtn.textContent = on ? '⤡' : '⛶';
+  fullscreenBtn.innerHTML = icon(on ? 'shrink' : 'expand');
+  fullscreenBtn.setAttribute('aria-label',on?'Exit full screen':'Full-screen reading');
   fullscreenBtn.title = on ? 'Exit full screen (F)' : 'Full-screen reading (F)';
   if (on) enterBrowserFullscreen(); else exitBrowserFullscreen();
   scheduleRelayout();
@@ -1644,14 +1883,27 @@ fullscreenBtn.addEventListener('click', () => setImmersive(!immersive));
 logoutBtn.addEventListener('click', async () => {
   await idbDelete(IDB_KEY_ID);
   library = null;
-  libraryKey = null;
+  libraryKey = currentBook = null;
+  clearTimeout(searchTimer);
+  sectionCache.clear();
+  if (hasPdfView()) pdfByteCache.clear();
+  localBooks=[]; localLoaded=false;
+  anchorLabels={}; anchorOrder=[]; chapterAt=[]; headingIdMap={}; pageAnchors=[];
+  toastEl.hidden=true;
+  noteSectionLabel.textContent='Note on this section';
+  loginError.textContent='';
+  for(const el of [bookGrid,fullGrid,deviceGrid,extraShelves,continueEl,$('home-rows'),$('saved-items'),tabContents,marksList,searchResults,readerTitle,readerChapter]) el.replaceChildren();
+  noteText.value=searchInput.value=$('filter').value='';
+  filterShelf='';
+  switchView('home');
+  revealKey(false);
   if (pageFlip) {
     try { pageFlip.destroy(); } catch {}
     pageFlip = null;
   }
   passwordInput.value = '';
   showScreen('login');
-  passwordInput.focus();
+  if (!window.matchMedia?.('(pointer: coarse)').matches) passwordInput.focus();
 });
 
 // ------------------------------------------------------------
@@ -1676,5 +1928,5 @@ if (typeof St !== 'undefined') {
   window.addEventListener('load', tryAutoUnlock);
 }
 
-// Focus password on load
-passwordInput.focus();
+// Do not summon the iPhone keyboard before the user taps the field.
+if (!window.matchMedia?.("(pointer: coarse)").matches) passwordInput.focus();

@@ -14,17 +14,40 @@
  * and is never touched here.
  */
 
-const SHELL_CACHE = 'library-shell-v15';
+const SHELL_CACHE = 'library-shell-v18';
 const DATA_CACHE = 'library-data-v1';
 
 const SHELL_ASSETS = [
   '.',
   'index.html',
   'manifest.webmanifest',
+  'assets/valley.jpg',
+  'assets/jackets.jpg',
+  'assets/collection.jpg',
+  'assets/library-180.png',
+  'assets/library-192.png',
+  'assets/library-512.png',
+  'assets/vendor/pdfjs/pdf.min.mjs',
+  'assets/vendor/pdfjs/pdf.worker.min.mjs',
+  'assets/fonts/8vIJ7ww63mVu7gt7-GT7LEc.woff2',
+  'assets/fonts/8vIJ7ww63mVu7gt79mT7.woff2',
+  'assets/fonts/wlp2gwHKFkZgtmSR3NB0oRJfbwhT.woff2',
+  'assets/fonts/wlp2gwHKFkZgtmSR3NB0oRJfYAhTM_I.woff2',
+  'assets/fonts/wlp2gwHKFkZgtmSR3NB0oRJfYQhTM_I.woff2',
+  'assets/fonts/wlpogwHKFkZgtmSR3NB0oRJfajheK_Zt3Q.woff2',
+  'assets/fonts/wlpogwHKFkZgtmSR3NB0oRJfajhfK_Zt3Q.woff2',
+  'assets/fonts/wlpogwHKFkZgtmSR3NB0oRJfajhRK_Y.woff2',
+  'assets/fonts/wlppgwHKFkZgtmSR3NB0oRJX1C1GA9NQ5LE.woff2',
+  'assets/fonts/wlppgwHKFkZgtmSR3NB0oRJX1C1GAtNQ5LE.woff2',
+  'assets/fonts/wlppgwHKFkZgtmSR3NB0oRJX1C1GDNNQ.woff2',
+  'assets/fonts/wlppgwHKFkZgtmSR3NB0oRJXsCxGA9NQ5LE.woff2',
+  'assets/fonts/wlppgwHKFkZgtmSR3NB0oRJXsCxGAtNQ5LE.woff2',
+  'assets/fonts/wlppgwHKFkZgtmSR3NB0oRJXsCxGDNNQ.woff2',
+  'assets/fonts/wlprgwHKFkZgtmSR3NB0oRJfajCOD-Nc_LV_fg.woff2',
+  'assets/fonts/wlprgwHKFkZgtmSR3NB0oRJfajCOD-Nd_LV_fg.woff2',
+  'assets/fonts/wlprgwHKFkZgtmSR3NB0oRJfajCOD-NS_LU.woff2',
   'favicon.svg',
-  'assets/css/style.css',
-  'assets/css/redesign.css',
-  'assets/css/theme-light.css',
+  'assets/css/room.css',
   'assets/css/fonts.css',
   'assets/js/app.js',
   'assets/js/paginate.js',
@@ -37,10 +60,8 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches
       .open(SHELL_CACHE)
-      // Individual failures (e.g. a font 404) must not abort the whole install.
-      .then((cache) =>
-        Promise.allSettled(SHELL_ASSETS.map((url) => cache.add(url)))
-      )
+      // Keep the last usable shell if the upgrade is interrupted.
+      .then((cache) => cache.addAll(SHELL_ASSETS.map(url => new Request(url, {cache:'reload'}))))
       .then(() => self.skipWaiting())
   );
 });
@@ -53,7 +74,7 @@ self.addEventListener('activate', (event) => {
         Promise.all(
           names
             // Keep the (encrypted) page-layout cache the app manages itself.
-            .filter((n) => n !== SHELL_CACHE && n !== DATA_CACHE && !n.startsWith('library-layout'))
+            .filter((n) => n.startsWith('library-shell-') && n !== SHELL_CACHE)
             .map((n) => caches.delete(n))
         )
       )
@@ -73,9 +94,10 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.endsWith('/data/version.json')) {
     event.respondWith(
       fetch(request)
-        .then((res) => {
+        .then(async (res) => {
+          if (!res.ok) return (await caches.match(request)) || res;
           const copy = res.clone();
-          caches.open(DATA_CACHE).then((c) => c.put(request, copy));
+          await caches.open(DATA_CACHE).then((c) => c.put(request, copy)).catch(() => {});
           return res;
         })
         .catch(() => caches.match(request))
@@ -91,7 +113,7 @@ self.addEventListener('fetch', (event) => {
         const hit = await cache.match(request);
         if (hit) return hit;
         const res = await fetch(request);
-        if (res.ok) cache.put(request, res.clone());
+        if (res.ok) await cache.put(request, res.clone()).catch(() => {});
         return res;
       })
     );
@@ -106,7 +128,8 @@ self.addEventListener('fetch', (event) => {
         if (hit) return hit;
         const res = await fetch(request);
         if (res.ok) {
-          // Drop older builds of the blob before storing this one.
+          // Preserve the last working blob when the phone is out of space.
+          try { await cache.put(request,res.clone()); } catch { return res; }
           for (const key of await cache.keys()) {
             if (
               key.url.includes('/data/library.json') &&
@@ -115,7 +138,7 @@ self.addEventListener('fetch', (event) => {
               await cache.delete(key);
             }
           }
-          cache.put(request, res.clone());
+
         }
         return res;
       })
@@ -123,24 +146,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // App shell: cache-first, refreshing the entry in the background.
-  event.respondWith(
-    caches.match(request).then((hit) => {
-      if (hit) {
-        fetch(request)
-          .then((res) => {
-            if (res.ok) caches.open(SHELL_CACHE).then((c) => c.put(request, res));
-          })
-          .catch(() => {});
-        return hit;
-      }
-      return fetch(request).then((res) => {
-        if (res.ok && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(SHELL_CACHE).then((c) => c.put(request, copy));
-        }
-        return res;
-      });
-    })
-  );
+  // A release is installed as one unit. Never mix scripts from different releases.
+  event.respondWith(caches.open(SHELL_CACHE).then(async cache => {
+    const hit = await cache.match(request, {ignoreSearch:true});
+    if (hit) return hit;
+    const response = await fetch(request);
+    if (response.ok && url.pathname.includes('/assets/')) await cache.put(request, response.clone());
+    return response;
+  }));
 });

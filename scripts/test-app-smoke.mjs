@@ -216,12 +216,12 @@ test('bookmark toggles on, persists, and toggles off', () => {
   btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   let stored = JSON.parse(window.localStorage.getItem('lib_marks_v1'));
   assert.equal(stored['test-book'].bookmarks.length, 1, 'bookmark was not saved');
-  assert.equal(btn.textContent, '★', 'button did not show the marked state');
+  assert.equal(btn.getAttribute('aria-pressed'), 'true', 'button did not show the marked state');
 
   btn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   stored = JSON.parse(window.localStorage.getItem('lib_marks_v1'));
   assert.equal(stored['test-book'].bookmarks.length, 0, 'bookmark was not removed');
-  assert.equal(btn.textContent, '☆');
+  assert.equal(btn.getAttribute('aria-pressed'), 'false');
 });
 
 test('notes save and delete against the current section', () => {
@@ -549,6 +549,59 @@ test('shelves: books with a shelf name get their own section', () => {
   assert.match(extra.textContent, /Guide/);
   assert.doesNotMatch(window.document.getElementById('full-grid').textContent, /Guide/);
   assert.match(window.document.getElementById('full-grid').textContent, /Novel/);
+});
+
+test('search combines shelf, title and author and handles empty results', () => {
+  const el = id => window.document.getElementById(id);
+  run("switchView('catalog','Interview prep')");
+  assert.equal(el('full-shelf').hidden,true);
+  el('filter').value='guiDE';
+  run('applyFilters()');
+  assert.equal(el('no-results').hidden,true);
+  el('filter').value='xyz';
+  run('applyFilters()');
+  assert.equal(el('no-results').hidden,false);
+  run("switchView('catalog','Full books')");
+  el('filter').value='a';
+  run('applyFilters()');
+  assert.equal(el('full-shelf').hidden,false);
+  el('layout').click();
+  assert.ok(el('catalog-view').classList.contains('is-list'));
+  el('layout').click();
+  run("switchView('home')");
+});
+
+test('saved view unifies notes and bookmarks, preserving text safely', () => {
+  run(`setMarks('test-book',{bookmarks:[{anchor:'intro',at:10}],notes:{intro:{at:11,text:'<em>keep</em>'}}}); switchView('saved')`);
+  const el=window.document.getElementById('saved-items');
+  assert.equal(el.children.length,2);
+  assert.match(el.firstChild.textContent,/<em>keep/);
+  assert.equal(el.querySelector('em'),null);
+  run("switchView('home')");
+});
+
+test('cleanup keeps the active PDF, text, and unrelated cache paths', async () => {
+  const removed=[];
+  const urls=['book.json','pages.bin','old.bin'].map(name=>'https://example.test/data/books/'+name);
+  urls.push('https://example.test/elsewhere/data/books/unrelated.bin');
+  window.caches={open:async name=>({
+    keys:async()=>urls.map(url=>({url})),
+    delete:async req=>removed.push(req.url)
+  })};
+  run("library={books:[{id:'pdf',title:'Test',src:'data/books/book.json',pdf:'data/books/pages.bin'}]}");
+  await run('pruneBookCache()');
+  assert.deepEqual(removed,[urls[2]]);
+  delete window.caches;
+});
+
+test('PDF progress drives resume without overwriting text position', () => {
+  run(`saveJson(POS_KEY,{pdf:{page:4,total:20,at:1}});
+       saveJson(PDF_MODE_KEY,{pdf:true});
+       saveJson('lib_pdf_progress_v1',{pdf:{page:9,total:20,pdf:true,at:10}}); renderContinue()`);
+  assert.match(window.document.getElementById('continue-reading').textContent,/Page 10 of 20/);
+  assert.equal(get("getPosition('pdf').page"),4);
+  run("saveJson(PDF_MODE_KEY,{}); renderContinue()");
+  assert.doesNotMatch(window.document.getElementById('continue-reading').textContent,/Original PDF/);
 });
 
 test('logout forgets the in-memory key', async () => {

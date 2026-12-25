@@ -6,97 +6,112 @@
   <meta name="robots" content="noindex,nofollow" />
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <title>Private Library</title>
-  <meta name="theme-color" content="#f6f5f1" />
+  <meta name="theme-color" content="#faf8f2" />
   <link rel="manifest" href="manifest.webmanifest" />
   <!-- Everything is local: no CDN, no font host. Nothing external can inject
        script onto the page where the master password is typed, and the whole
        reader works offline. -->
   <link rel="stylesheet" href="assets/css/fonts.css" />
-  <link rel="stylesheet" href="assets/css/style.css" />
-  <link rel="stylesheet" href="assets/css/redesign.css" />
-  <link rel="stylesheet" href="assets/css/theme-light.css" />
+  <link rel="stylesheet" href="assets/css/room.css" />
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/library-180.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Library">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
 </head>
 <body>
-  <!-- Login Screen -->
   <section id="login-screen" class="screen screen-login">
     <div class="login-card">
-      <div class="login-emblem">📖</div>
-      <h1>The Private Library</h1>
-      <p class="login-subtitle">Enter your key to continue reading</p>
-      <form id="login-form" autocomplete="off">
-        <input
-          type="password"
-          id="password"
-          placeholder="••••••••••"
-          autocomplete="new-password"
-          spellcheck="false"
-          required
-        />
-        <button id="unlock-btn" type="submit">UNLOCK</button>
-        <p id="login-error" role="alert"></p>
-      </form>
+      <div class="print" aria-hidden="true"></div>
+      <div class="login-body">
+        <div class="seal" data-icon="reading"></div>
+        <h1>Private Library</h1>
+        <p>Enter your key to open your books.</p>
+        <form id="login-form">
+          <div class="key-field">
+            <span data-icon="key"></span>
+            <input type="password" id="password" placeholder="Library key" aria-label="Library key" autocomplete="current-password" autocapitalize="off" spellcheck="false" required>
+            <button type="button" id="reveal" aria-label="Show key" data-icon="eye"></button>
+          </div>
+          <button id="unlock-btn" type="submit">Unlock library</button>
+          <p id="login-error" role="alert"></p>
+        </form>
+        <small><span data-icon="lock"></span> Your key stays on this device</small>
+      </div>
     </div>
   </section>
 
-  <!-- Library Screen -->
   <section id="library-screen" class="screen screen-library" hidden>
     <header class="library-header">
-      <h1>📚 The Library</h1>
-      <button id="logout-btn" type="button">🔒 Lock</button>
+      <h1 id="view-title">Reading Room</h1>
+      <button id="import-btn" type="button" data-icon="plus" aria-label="Add EPUB to this device" title="Add EPUB to this device"></button>
+      <button id="logout-btn" type="button" data-icon="lock" aria-label="Lock library" title="Lock library"></button>
     </header>
-    <div class="library-body">
-      <section id="continue-reading" class="continue-card" hidden aria-label="Continue reading"></section>
-      <h2 class="shelf-title" id="shelf-title">Your shelf</h2>
-      <div id="book-grid" class="book-grid" aria-labelledby="shelf-title"></div>
-
-      <!-- Extra shelves (e.g. "Interview prep") are built here from each book's shelf name. -->
-      <div id="extra-shelves"></div>
-
-      <section id="full-shelf" class="full-shelf" aria-labelledby="full-title" hidden>
-        <h2 class="shelf-title" id="full-title">Full books</h2>
-        <p class="device-note">On every device you unlock. Each book downloads the first time you open it, then reads offline.</p>
-        <div id="full-grid" class="book-grid" aria-labelledby="full-title"></div>
-      </section>
-
-      <section id="device-shelf" class="device-shelf is-empty" aria-labelledby="device-title">
-        <div class="device-head">
-          <div>
-            <h2 class="shelf-title" id="device-title">On this device</h2>
-            <p class="device-note">EPUBs you open here stay in this browser only. They are never uploaded.</p>
+    <main class="library-body" id="library-body">
+      <div id="home-view">
+        <section id="continue-reading" hidden></section>
+        <div id="home-rows"></div>
+      </div>
+      <div id="catalog-view" hidden>
+        <div class="catalog-controls">
+          <label class="search-box"><span data-icon="search"></span><input id="filter" type="search" aria-label="Find a book" placeholder="Title, author or keyword" autocomplete="off"></label>
+          <div id="filters" aria-label="Filter books"></div>
+          <div class="catalog-bar">
+            <span id="library-count" aria-live="polite"></span>
+            <button id="layout" aria-label="Show list" data-icon="list"></button>
           </div>
-          <label class="add-epub-btn" title="Read an EPUB in this browser only. It is never uploaded.">
-            <span aria-hidden="true">＋</span> Open EPUB<span class="add-epub-extra">&nbsp;on this device only</span>
-            <input type="file" id="epub-input" accept=".epub,application/epub+zip" />
-          </label>
         </div>
-        <p id="device-empty" class="device-empty">No EPUBs on this device yet. Open one to read it with the same pages, themes, bookmarks and notes.</p>
-        <div id="device-grid" class="book-grid" aria-labelledby="device-title"></div>
+        <p id="no-results" class="empty" hidden>No matches. Try another title or shelf.</p>
+        <section id="main-shelf">
+          <h2 class="shelf-title" id="shelf-title">Your shelf</h2>
+          <div id="book-grid" class="book-grid" aria-labelledby="shelf-title"></div>
+        </section>
+        <div id="extra-shelves"></div>
+        <section id="full-shelf" class="full-shelf" hidden>
+          <h2 class="shelf-title" id="full-title">Full books</h2>
+          <div id="full-grid" class="book-grid" aria-labelledby="full-title"></div>
+        </section>
+        <section id="device-shelf">
+          <h2 class="shelf-title" id="device-title">On this device</h2>
+          <p id="device-empty" class="empty">Use + to add an EPUB. It stays in this browser.</p>
+          <div id="device-grid" class="book-grid" aria-labelledby="device-title"></div>
+        </section>
+      </div>
+      <section id="saved-view" hidden>
+        <div id="saved-items"></div>
       </section>
-    </div>
-    <footer class="library-footer">
-      <span id="library-count"></span>
-    </footer>
+    </main>
+    <nav class="dock" aria-label="Main navigation">
+      <button data-view="home" aria-current="page"><span data-icon="reading"></span>Home</button>
+      <button data-view="catalog"><span data-icon="shelf"></span>Library</button>
+      <button data-view="saved"><span data-icon="bookmark"></span>Saved</button>
+    </nav>
+    <dialog id="import-sheet" aria-labelledby="import-title">
+      <div class="sheet-title"><h2 id="import-title">Add an EPUB</h2><button data-icon="close" id="import-close" aria-label="Close"></button></div>
+      <p>This book stays in this browser. It won’t be uploaded or appear on your other devices.</p>
+      <button id="pick-file" class="primary">Choose EPUB</button>
+      <input type="file" id="epub-input" accept=".epub,application/epub+zip" hidden>
+    </dialog>
   </section>
+
 
   <!-- Reader Screen -->
   <section id="reader-screen" class="screen screen-reader" hidden>
     <header class="reader-header">
-      <button id="back-to-library" type="button" aria-label="Back to library">←<span class="btn-label"> Library</span></button>
+      <button id="back-to-library" data-icon="back" type="button" aria-label="Back to library"></button>
       <div class="reader-titles">
         <h2 id="reader-title"></h2>
         <p id="reader-chapter" class="reader-chapter"></p>
       </div>
       <div class="reader-tools">
-        <button id="pdf-btn" type="button" aria-label="Show the original PDF pages" aria-pressed="false" title="Original PDF pages (P)" hidden>PDF</button>
         <button id="bookmark-btn" type="button" aria-label="Bookmark this section" title="Bookmark (B)">☆</button>
-        <button id="panel-btn" type="button" aria-label="Contents, bookmarks and notes" title="Contents / Marks / Search (C)">☰</button>
-        <button id="settings-btn" type="button" aria-label="Reading settings" aria-expanded="false" aria-controls="settings-pop" title="Reading settings">Aa</button>
-        <button id="fullscreen-btn" type="button" aria-label="Full-screen reading" aria-pressed="false" title="Full-screen reading (F)">⛶</button>
+        <button id="fullscreen-btn" data-icon="expand" type="button" aria-label="Full-screen reading" aria-pressed="false" title="Full-screen reading (F)"></button>
       </div>
     </header>
 
-    <!-- Reading settings popover -->
+    <button id="settings-shade" aria-label="Dismiss settings" tabindex="-1" hidden></button>
     <div id="settings-pop" class="settings-pop" hidden role="dialog" aria-label="Reading settings">
+      <div class="sheet-title"><h2>Appearance</h2><button id="settings-done">Done</button></div>
       <div class="set-row">
         <span class="set-label">Text size</span>
         <div class="set-ctrl stepper">
@@ -126,14 +141,14 @@
 
     <!-- Slide-in panel: contents, bookmarks, notes, search -->
     <div id="panel-backdrop" class="panel-backdrop" hidden></div>
-    <aside id="side-panel" class="side-panel" hidden aria-label="Reader panel">
+    <aside id="side-panel" role="dialog" class="side-panel" hidden aria-label="Reader panel">
       <div class="panel-head">
         <div class="panel-tabs" role="tablist">
           <button class="panel-tab is-active" data-tab="contents" role="tab" type="button">Contents</button>
           <button class="panel-tab" data-tab="marks" role="tab" type="button">Marks</button>
           <button class="panel-tab" data-tab="search" role="tab" type="button">Search</button>
         </div>
-        <button id="panel-close" type="button" aria-label="Close panel">✕</button>
+        <button id="panel-close" type="button" aria-label="Close panel" data-icon="close"></button>
       </div>
 
       <div class="panel-body">
@@ -142,7 +157,7 @@
         <section id="tab-marks" class="panel-pane" hidden>
           <div class="note-editor">
             <label for="note-text" id="note-section-label">Note on this section</label>
-            <textarea id="note-text" rows="4" placeholder="What does this mean for you? What will you actually do?"></textarea>
+            <textarea id="note-text" rows="4" placeholder="Write a note…"></textarea>
             <div class="note-actions">
               <button id="note-save" type="button">Save note</button>
               <button id="note-delete" type="button">Delete</button>
@@ -152,7 +167,7 @@
         </section>
 
         <section id="tab-search" class="panel-pane" hidden>
-          <input type="search" id="search-input" placeholder="Search this library…" autocomplete="off" />
+          <input type="search" id="search-input" placeholder="Search inside books" aria-label="Search inside books" autocomplete="off" />
           <div id="search-results"></div>
         </section>
       </div>
@@ -162,9 +177,7 @@
       </div>
     </aside>
     <div class="flipbook-stage">
-      <button id="prev-page" class="nav-btn nav-btn-prev" type="button" aria-label="Previous page">‹</button>
       <div id="flipbook" class="flipbook" role="document"></div>
-      <button id="next-page" class="nav-btn nav-btn-next" type="button" aria-label="Next page">›</button>
     </div>
     <!-- Original PDF view: pages render as you scroll (only nearby ones are kept). -->
     <div id="pdf-view" class="pdf-view" hidden tabindex="0" aria-label="Original PDF pages"></div>
@@ -175,8 +188,14 @@
       <button id="pdf-zoom-in" type="button" aria-label="Zoom in">+</button>
     </div>
     <div class="reader-footer">
+        <button id="panel-btn" type="button" aria-label="Contents, bookmarks and notes" title="Contents / Marks / Search (C)" data-icon="list"></button>
+        <button id="pdf-btn" type="button" aria-label="Show the original PDF pages" aria-pressed="false" title="Original PDF pages (P)" hidden>PDF</button>
+        <button id="settings-btn" type="button" aria-label="Reading settings" aria-expanded="false" aria-controls="settings-pop" title="Reading settings">Aa</button>
+      <button id="prev-page" class="nav-btn nav-btn-prev" type="button" aria-label="Previous page" data-icon="back"></button>
+
       <span id="page-indicator" aria-live="polite"></span>
       <input type="range" id="page-slider" min="0" max="0" value="0" aria-label="Jump to page" />
+      <button id="next-page" class="nav-btn nav-btn-next" type="button" aria-label="Next page" data-icon="next"></button>
       <span id="progress-pct" class="progress-pct"></span>
     </div>
     <div class="read-progress" aria-hidden="true"><span id="read-progress-bar"></span></div>
@@ -186,8 +205,8 @@
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
   <!-- Loading overlay -->
-  <div id="loading-overlay" class="loading-overlay" hidden>
-    <div class="spinner"></div>
+  <div id="loading-overlay" role="status" class="loading-overlay" hidden>
+    <div class="spinner" data-icon="reading"></div>
     <p id="loading-text">Decrypting…</p>
   </div>
 

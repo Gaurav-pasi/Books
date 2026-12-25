@@ -186,7 +186,7 @@ if (!push) {
 
 // ---- Public repo: ciphertext + app code only. Generic message (no titles).
 console.log('\n⬆ Publishing public repo…');
-git(ROOT, 'add', '-A', 'data', 'assets', 'index.html', 'sw.js', 'scripts', 'package.json', 'package-lock.json', '.gitignore');
+git(ROOT, 'add', '-A', 'data', 'assets', 'index.html', 'sw.js', 'manifest.webmanifest', 'favicon.svg', 'scripts', 'package.json', 'package-lock.json', '.gitignore');
 if (git(ROOT, 'diff', '--cached', '--quiet').status !== 0) {
   git(ROOT, 'commit', '-q', '-m', `Update encrypted library${CO_AUTHOR}`);
 }

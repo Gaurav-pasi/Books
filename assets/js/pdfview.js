@@ -105,6 +105,9 @@ function setCurrent(n) {
   const all = loadJson(PDF_POS_KEY, {});
   all[pdf.book.id] = n;
   saveJson(PDF_POS_KEY, all);
+  const history=loadJson('lib_pdf_progress_v1',{});
+  history[pdf.book.id]={page:n-1,total,at:Date.now(),pdf:true};
+  saveJson('lib_pdf_progress_v1',history);
   if (readerChapter) readerChapter.textContent = `Original PDF · page ${n}`;
 }
 
@@ -221,7 +224,7 @@ function bookPageSize() {
   const sample = pdf.pages.slice(0, Math.min(pdf.pages.length, 30)).map((p) => p.w / p.h).sort((a, b) => a - b);
   const aspect = sample[Math.floor(sample.length / 2)] || 0.7;
   const W = Math.max(pdfView.clientWidth - 16, 240);
-  const H = Math.max(pdfView.clientHeight - 16, 300);
+  const H = Math.max(pdfView.clientHeight - 16, 135);
   const spread = pdfView.clientWidth >= 760 && pdfView.clientWidth / Math.max(pdfView.clientHeight, 1) > 1.05;
   let pageH = H;
   let pageW = pageH * aspect;
@@ -264,13 +267,13 @@ function buildBook(startPage) {
     width: pageW,
     height: pageH,
     size: 'fixed',
-    minWidth: 200,
+    minWidth: 90,
     maxWidth: 2000,
-    minHeight: 260,
+    minHeight: 130,
     maxHeight: 3000,
     drawShadow: true,
     maxShadowOpacity: 0.45,
-    flippingTime: 650,
+    flippingTime: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 1 : 390,
     showCover: true,
     usePortrait: !spread,
     mobileScrollSupport: false,
@@ -396,15 +399,16 @@ async function togglePdfMode() {
   if (!currentBook || !currentBook.pdf) return;
   if (isPdfMode()) {
     const book = currentBook;
+    if (!pageFlip && !(await ensureBookHtml(book))) return;
     exitPdfMode();
     rememberPdfMode(book, false);
     // The text view may never have been laid out if the book opened in PDF mode.
     if (!pageFlip) {
-      if (!(await ensureBookHtml(book))) return;
       showLoading('Laying out pages…');
       await nextPaint();
       try { await initFlipbook(book, getPosition(book.id)); } finally { hideLoading(); }
     } else {
+      await repaginate(currentAnchorState());
       updatePageIndicator(pageFlip.getCurrentPageIndex(), pageFlip.getPageCount());
       pageSlider.max = pageFlip.getPageCount() - 1;
       pageSlider.value = pageFlip.getCurrentPageIndex();
